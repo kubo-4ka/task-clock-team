@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="ja" data-theme="middle">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Task Clock Team</title>
+  <meta name="description" content="今していることを計測するだけで、チームの状況が見えるタスク管理">
+  <meta name="theme-color" content="#1f252d">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/team.css">
+</head>
+<body>
+<header class="app-header">
+  <div class="hdr">
+    <div class="brand">
+      <span class="brand-home" id="brandHome" role="button" tabindex="0" title="ホームへ"><img src="icons/icon.svg" alt="" width="22" height="22"><strong class="brand-name">Task Clock <span class="brand-team">Team</span></strong></span>
+      <time id="headerClock" class="header-clock"></time>
+    </div>
+    <section id="timerBar" class="timer-bar idle" aria-live="off">
+      <span class="timer-dot"></span>
+      <div id="timerPath" class="timer-path">計測していません</div>
+      <div id="timerSub" class="timer-sub"></div>
+      <output id="timerElapsed" class="timer-elapsed" aria-live="off"></output>
+      <div class="timer-actions">
+        <button id="quickStartBtn" class="btn primary" title="分類を決めずにすぐ計測（後でタスクを割り当て）">▶ すぐ開始</button>
+        <button id="interruptBtn" class="btn warn" hidden title="今の作業を区切って割り込みを計測。終われば元の作業へ戻れます">⚡<span class="lbl"> 割り込み</span></button>
+        <button id="stopBtn" class="btn primary" hidden>■<span class="lbl" id="stopLbl"> 停止</span></button>
+        <button id="doneStopBtn" class="btn ghost" hidden title="停止してタスクを完了にする">✓<span class="lbl"> 完了</span></button>
+        <button id="timerMenuBtn" class="btn ghost icon" hidden title="その他" aria-haspopup="true">…</button>
+      </div>
+      <div id="timerMenu" class="popover" hidden>
+        <button data-timer-act="issue">⛔ 詰まっていることを知らせる</button>
+        <button data-timer-act="assign">タスクを割り当て/変更</button>
+        <button data-timer-act="note">メモを付ける</button>
+        <button data-timer-act="adjust">開始時刻を修正</button>
+        <button data-timer-act="cancel" class="danger-text">計測を取り消す（記録しない）</button>
+      </div>
+    </section>
+    <div class="brand-actions">
+      <button id="navBack" class="btn ghost small" hidden title="前の画面に戻る（Alt+← でも戻れます）" aria-label="前の画面に戻る">← 戻る</button>
+      <button id="conflictBadge" class="chip danger chip-btn" hidden></button>
+      <button id="syncChip" class="chip chip-btn" title="クリックで今すぐ同期"></button>
+      <button id="installBtn" class="btn ghost small" hidden>インストール</button>
+      <button id="endDayBtn" class="btn ghost small" title="作業終了：今日の振り返りと同期">終業</button>
+    </div>
+  </div>
+  <div id="banner" class="banner" hidden></div>
+  <nav class="tabs" id="tabs">
+    <button data-view="home" class="active"><i>⌂</i>ホーム</button>
+    <button data-view="tasks"><i>☑</i>タスク<span class="tab-count" id="tabCountTasks"></span></button>
+    <button data-view="team" data-full><i>◉</i>チーム<span class="tab-count" id="tabCountTeam"></span></button>
+    <button data-view="projects" data-full><i>▦</i>案件</button>
+    <button data-view="records" data-full><i>≡</i>記録</button>
+    <button data-view="report" data-full><i>▤</i>集計</button>
+    <button data-view="settings"><i>⚙</i>設定</button>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="view active" id="view-home">
+    <form class="capture" data-capture>
+      <input name="q" autocomplete="off" aria-label="タスクを追加" placeholder="思いついたことを入力して Enter（例: 見積書作成 @A案件 #資料 ~30m ^12/18 !today）">
+      <button class="btn primary">追加</button>
+    </form>
+    <div id="homeNotices"></div>
+    <div class="stat-row" id="homeStats" data-full></div>
+    <div class="home-grid">
+      <section class="panel">
+        <div class="panel-head"><h2>今日やること</h2><span class="muted small" id="todayHint"></span></div>
+        <div id="todayList" class="task-list"></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>自分の要対応</h2><span class="muted small">期限・詰まり・想定超過</span></div>
+        <div id="alertList"></div>
+      </section>
+      <section class="panel span-2">
+        <div class="panel-head"><h2>今日のタイムライン</h2><span class="muted small" id="timelineHint"></span></div>
+        <div class="hs-wrap"><div id="timelineScroll" class="tl-scroll"><div id="timeline" class="timeline"></div></div></div>
+        <div id="gapList" class="gap-list"></div>
+      </section>
+      <section class="panel span-2">
+        <div class="panel-head"><h2>次にできること（Next）</h2><button class="btn ghost small" data-act="goto" data-view="tasks" data-state="next">すべて</button></div>
+        <div id="nextList" class="task-list"></div>
+      </section>
+    </div>
+  </section>
+
+  <section class="view" id="view-tasks">
+    <form class="capture" data-capture>
+      <input name="q" autocomplete="off" aria-label="タスクを追加" placeholder="タスクを入力して Enter（@案件 #タグ ~想定 ^期限 %大分類 >担当 が使えます）">
+      <button class="btn primary">追加</button>
+      <button type="button" class="btn ghost" data-act="new-task">詳しく入力</button>
+    </form>
+    <div class="sticky-bar filter-bar">
+      <div class="seg scroll-x" id="stateFilter">
+        <button data-state="today">Today<span></span></button><button data-state="inbox">Inbox<span></span></button><button data-state="next">Next<span></span></button><button data-state="waiting">Waiting<span></span></button><button data-state="calendar">Calendar<span></span></button><button data-state="later">Later<span></span></button><button data-state="all">未完了すべて<span></span></button><button data-state="done">完了<span></span></button>
+      </div>
+      <div class="filter-inline">
+        <select id="taskScope" aria-label="担当で絞り込み"></select>
+        <select id="taskKindFilter" aria-label="大分類で絞り込み"></select>
+        <select id="taskProjectFilter" aria-label="案件で絞り込み"></select>
+        <input id="taskSearch" type="search" placeholder="検索">
+      </div>
+    </div>
+    <p class="state-help muted small" id="stateHelp"></p>
+    <div id="taskList" class="task-list"></div>
+  </section>
+
+  <section class="view" id="view-team">
+    <div class="sticky-bar"><div class="seg scroll-x" id="teamTabs">
+      <button data-team="overview">俯瞰</button><button data-team="standup">朝会</button><button data-team="load">負荷</button><button data-team="issues">問題一覧<span></span></button><button data-team="members">メンバー</button><button data-team="conflicts">競合<span></span></button><button data-team="history">履歴</button>
+    </div></div>
+    <div id="teamBody"></div>
+  </section>
+
+  <section class="view" id="view-projects">
+    <div class="toolbar"><button class="btn primary" data-act="edit-project" data-id="">＋ 案件</button><label class="check"><input type="checkbox" id="showArchived"> アーカイブも表示</label></div>
+    <div id="projectList" class="project-grid"></div>
+  </section>
+
+  <section class="view" id="view-records">
+    <div class="sticky-bar toolbar wrap">
+      <button class="btn primary" data-act="new-record">＋ 手入力</button>
+      <select id="recRange" aria-label="期間"><option value="7">直近7日</option><option value="31" selected>直近31日</option><option value="92">直近3か月</option><option value="366">直近1年</option><option value="all">全期間</option></select>
+      <select id="recWho" aria-label="誰の記録" hidden></select>
+      <label class="check"><input type="checkbox" id="recUnassigned"> 未割当のみ</label>
+      <input id="recSearch" type="search" placeholder="案件・タスク・タグ・メモを検索">
+    </div>
+    <div id="recordList"></div>
+  </section>
+
+  <section class="view" id="view-report">
+    <div class="sticky-bar report-controls">
+      <label>期間 <select id="rPeriod"><option value="today">今日</option><option value="week" selected>今週</option><option value="lastweek">先週</option><option value="month">今月</option><option value="lastmonth">先月</option><option value="quarter">直近3か月</option><option value="fy">今年度（4月～）</option><option value="year">直近1年</option><option value="custom">任意…</option></select></label>
+      <span id="customRange" class="custom-range" hidden><input type="date" id="rFrom" aria-label="開始日">～<input type="date" id="rTo" aria-label="終了日"></span>
+      <label>対象 <select id="rWho"></select></label>
+      <label>案件 <select id="rProject"></select></label>
+      <label>大分類 <select id="rKind"></select></label>
+      <label>案件の表し方 <select id="rPName"></select></label>
+      <label>表示 <select id="rUnit"><option value="hm">時:分</option><option value="hours">時間(小数)</option><option value="minutes">分</option></select></label>
+    </div>
+    <div class="stat-row six" id="reportStats"></div>
+    <div class="report-grid">
+      <section class="panel span-2">
+        <div class="panel-head"><h2>生産性（完了タスクの数量 ÷ 実績時間）</h2>
+          <span class="row-gap"><select id="pAxis" aria-label="まとめ方"><option value="pc">案件 × 工程</option><option value="c">工程</option><option value="p">案件</option><option value="m">担当 × 工程</option><option value="k">大分類</option><option value="month">月 × 工程</option></select><button class="btn ghost small" data-act="csv-productivity">CSV</button></span></div>
+        <div id="productivity"></div>
+      </section>
+      <section class="panel"><div class="panel-head"><h2>時間の内訳</h2><select id="rAxis" aria-label="軸"><option value="project">案件</option><option value="kind">大分類</option><option value="project2">案件 › 工程</option><option value="member">メンバー › 案件</option><option value="group">所属 › 大分類</option><option value="task">タスク</option><option value="tag">タグ</option></select></div><div id="breakdown"></div></section>
+      <section class="panel"><div class="panel-head"><h2>日別</h2><span class="muted small" id="dailyHint"></span></div><div id="dailyChart" class="daily-chart"></div></section>
+      <section class="panel span-2"><div class="panel-head"><h2>工程別の予実（案件 × 工程）</h2><span class="muted small">期間内に動いた・完了したタスク。時間はタスクの全実績</span></div><div id="phaseTable"></div></section>
+      <section class="panel span-2"><div class="panel-head"><h2>予定と実績（予実）</h2><span class="muted small">期間内に動いた・完了したタスク（想定時間あり）</span></div><div id="estimateTable"></div></section>
+      <section class="panel span-2"><div class="panel-head"><h2>工数表（メンバー × 案件）</h2><span class="row-gap"><button class="btn ghost small" data-act="csv-matrix">この表のCSV</button><button class="btn ghost small" data-act="csv-records">実績明細のCSV</button></span></div><div id="matrix" class="x-scroll"></div></section>
+      <section class="panel span-2"><div class="panel-head"><h2>報告用テキスト</h2><button class="btn ghost small" data-act="copy-report">コピー</button></div><pre id="reportText" class="report-text"></pre></section>
+    </div>
+  </section>
+
+  <section class="view" id="view-settings"><div class="settings-cols" id="settingsBody"></div></section>
+</main>
+
+<!-- タスク編集 -->
+<dialog id="taskDialog" class="dlg wide-dlg">
+  <form method="dialog" id="taskForm" autocomplete="off">
+    <header><h3 id="taskDlgTitle">タスク</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body">
+      <div id="taskDlgAlerts"></div>
+      <label class="field">タスク名 <input name="title" required></label>
+      <div class="grid-3" id="taskTopGrid">
+        <label class="field">状態 <select name="state"><option value="inbox">Inbox</option><option value="next">Next</option><option value="waiting">Waiting（回答待ち）</option><option value="calendar">Calendar（日時固定）</option><option value="later">Later（中断・保留）</option></select></label>
+        <label class="field"><span id="dueLbl">期限</span> <span class="row-gap nowrap"><input type="date" name="dueDate"><input type="time" name="dueTime" aria-label="時刻"></span></label>
+        <label class="field">担当 <select name="who"></select></label>
+      </div>
+      <p class="muted small" id="whoHint"></p>
+      <details class="dlg-sec" data-sec="work"><summary><b>数量・インプット・アウトプット</b><span class="sec-sum" id="sumWork"></span></summary>
+        <fieldset class="box"><legend>数量</legend><p class="muted small">予定の数と単位を入れておくと、▶ の記録を止めるときに「今回こなした数」を入れられます。実績はその累計で、完了するときに確定します。</p><div id="quantRows"></div><div class="row-gap"><button type="button" class="btn ghost small" data-row-add="quants">＋ 数量</button><span id="estSuggest" class="small"></span></div></fieldset>
+        <div class="grid-2 top">
+          <fieldset class="box"><legend>インプット（参照する資料）</legend><div id="inputRows"></div><button type="button" class="btn ghost small" data-row-add="inputs">＋ 追加</button></fieldset>
+          <fieldset class="box"><legend>アウトプット（成果物の置き場所）</legend><div id="outputRows"></div><button type="button" class="btn ghost small" data-row-add="outputs">＋ 追加</button></fieldset>
+        </div>
+      </details>
+      <details class="dlg-sec" data-sec="plan"><summary><b>計画</b>（案件・工程・想定時間・進捗）<span class="sec-sum" id="sumPlan"></span></summary>
+        <div class="grid-3">
+          <label class="field">案件 <input name="project" list="projectNames" placeholder="なし／新規名も可"></label>
+          <label class="field">工程・分類 <input name="category" list="categoryNames" placeholder="例: 外部設計"></label>
+          <label class="field">大分類 <select name="kind"></select></label>
+          <label class="field">想定時間 <input name="estimate" placeholder="30m / 1.5h / 15h"></label>
+          <label class="field">想定日数（勤務日） <input name="estDays" type="number" min="0" step="0.5" placeholder="例: 3"></label>
+          <label class="field">進捗 % <input name="progress" type="number" min="0" max="100" step="5"></label>
+        </div>
+      </details>
+      <details class="dlg-sec" data-sec="issue"><summary><b>⛔ 課題・詰まり</b><span class="sec-sum" id="sumIssue"></span></summary>
+        <div class="row-gap"><select name="issueKind" aria-label="課題の種類"></select><input name="issueText" class="grow" placeholder="何に困っているか・誰の対応待ちか" aria-label="課題の内容"></div>
+      </details>
+      <details class="dlg-sec" data-sec="more" id="taskMore"><summary><b>その他</b>（今日やる・割り込み・チーム外・優先度・繰り返し・タグ・メモ）<span class="sec-sum" id="sumMore"></span></summary>
+        <div class="row-gap">
+          <label class="check"><input type="checkbox" name="today"> 今日やる</label>
+          <label class="check"><input type="checkbox" name="interrupt"> ⚡ 割り込みとして入れる（何を止めるかを決める）</label>
+          <label class="check" title="兼務先の仕事など。チームの集計・負荷・問題一覧に入れません。他の人からは「チーム外タスク」としか見えず、編集は登録した本人だけです"><input type="checkbox" name="outside"> チーム外（チームの集計に含めない・他の人には中身を見せない）</label>
+        </div>
+        <p class="muted small">チーム外にして担当を「グループ宛て」（担当なし）にすると、そのグループのメンバーだけで共有するチーム外タスクになります（例：BP社内の定例会）。グループのメンバーは中身を見て計測・編集でき、それ以外の人には「チーム外タスク」とだけ見えます。</p>
+        <div class="grid-3" id="taskMoreGrid">
+          <label class="field">着手予定 <input type="date" name="start"></label>
+          <label class="field">優先度 <select name="priority"><option value="high">高</option><option value="mid">中</option><option value="low">低</option></select></label>
+          <label class="field" id="repeatField"><span id="repeatLbl">繰り返し（期限から）</span> <select name="repeat"><option value="">なし</option><option value="daily">毎日</option><option value="weekday">勤務日ごと</option><option value="weekly">毎週</option><option value="monthly">毎月</option></select></label>
+          <label class="field">タグ（空白区切り） <input name="tags" list="tagNames"></label>
+          <label class="field">Waiting 確認日 <input type="date" name="review"></label>
+        </div>
+        <label class="field">メモ <textarea name="note" rows="2"></textarea></label>
+      </details>
+      <div id="taskDlgRecords" class="dlg-records"></div>
+    </div>
+    <footer>
+      <button type="button" class="btn danger ghost" id="taskDeleteBtn">削除</button><span class="spacer"></span>
+      <button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">保存</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- 割当の調停：何を止めるか・後回しにするか・期日を見直すか -->
+<dialog id="triageDialog" class="dlg wide-dlg">
+  <form method="dialog" id="triageForm">
+    <header><h3 id="triageTitle">割り込みの調整</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body"><div id="triageHead"></div><div id="triageRows"></div>
+      <label class="field">判断の理由・関係者への連絡メモ <input name="reason" autocomplete="off" placeholder="例: 本番障害のため最優先。A案件は山本課長に期日調整済み"></label></div>
+    <footer><span id="triageNeed" class="small warn-text"></span><span class="spacer"></span><button type="button" class="btn ghost" data-close>戻る</button><button class="btn primary" id="triageOk">この内容で割り当てる</button></footer>
+  </form>
+</dialog>
+
+<dialog id="projectDialog" class="dlg">
+  <form method="dialog" id="projectForm" autocomplete="off">
+    <header><h3>案件</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body">
+      <label class="field">案件名（通称：画面に出す、覚えやすい短い名前） <input name="title" required placeholder="例: 販売管理刷新"></label>
+      <div class="grid-2">
+        <label class="field">識別コード <input name="code" placeholder="例: PJ-2025-014"></label>
+        <label class="field">正式名称 <input name="formal" placeholder="例: 基幹販売管理システム再構築プロジェクト"></label>
+      </div>
+      <p class="muted small">画面にはふだん通称を出します。集計では「案件の表し方」で識別コード・正式名称に切り替えられ、CSVには両方が入ります。入力欄の <code>@</code> は通称でも識別コードでも探せます。</p>
+      <div class="grid-3">
+        <label class="field">期限 <input type="date" name="due"></label>
+        <label class="field">予算工数（時間） <input type="number" name="budget" min="0" step="1"></label>
+        <label class="field">責任者 <select name="leader"></select></label>
+      </div>
+      <label class="field">既定のタグ <input name="tags" list="tagNames"></label>
+      <label class="field">色 <span class="color-pick" id="colorPick"></span></label>
+      <label class="field">メモ <textarea name="note" rows="3"></textarea></label>
+      <label class="check"><input type="checkbox" name="archived"> アーカイブ（完了・休止）</label>
+      <div id="projectDlgTasks"></div>
+    </div>
+    <footer><button type="button" class="btn danger ghost" id="projectDeleteBtn">削除</button><span class="spacer"></span><button type="button" class="btn ghost" id="projectAddTaskBtn">＋タスク</button><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">保存</button></footer>
+  </form>
+</dialog>
+
+<dialog id="memberDialog" class="dlg">
+  <form method="dialog" id="memberForm" autocomplete="off">
+    <header><h3 id="memberDlgTitle">メンバー</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body">
+      <div class="grid-2">
+        <label class="field">名前 <input name="name" required placeholder="任意（あだ名・イニシャルでも可）"></label>
+        <label class="field">役割 <select name="role"><option value="member">メンバー</option><option value="bplead">BP責任者</option><option value="subleader">サブリーダー</option><option value="leader">リーダー</option><option value="manager">マネージャ</option></select></label>
+      </div>
+      <div class="field">所属（複数可）<div id="memberGroups" class="chips-inline"></div></div>
+      <label class="field">メイン担当 <input name="mainWork" placeholder="例: A案件、夜間バッチ、外部IF"></label>
+      <fieldset class="box"><legend>経験分野と年数</legend><div id="skillRows"></div><button type="button" class="btn ghost small" data-row-add="skills">＋ 追加</button></fieldset>
+      <label class="field">所有資格（読点・改行区切り） <textarea name="certs" rows="2"></textarea></label>
+      <div class="grid-3">
+        <label class="field">チームに関わる割合 % <input name="teamPct" type="number" min="0" max="100" step="5" placeholder="100"></label>
+        <label class="field">1日に割り当てできる時間 <input name="cap" type="number" min="0" max="24" step="0.5"></label>
+        <label class="field">過負荷の閾値 % <input name="overPct" type="number" min="0" max="300"></label>
+        <label class="field">タスク不足の閾値 % <input name="underPct" type="number" min="0" max="100"></label>
+      </div>
+      <p class="muted small">空欄ならチームの設定を使います。会議などを別に見込む場合は「1日に割り当てできる時間」を短く（例 6.5）してください。兼務の人は「チームに関わる割合」を下げると、チームで割り当てできる時間がその割合になります（例 60% → 1日 4.8時間）。兼務先の仕事はタスクを「チーム外」にすると、チームの集計に入りません。</p>
+      <label class="field">休暇の予定（1行に1件。期間は ～ でつなぐ） <textarea name="daysOff" rows="2" placeholder="2026-12-28～2026-12-30"></textarea></label>
+      <label class="field">メモ <textarea name="note" rows="2"></textarea></label>
+      <div class="grid-2"><label class="field">参画日 <input name="from" type="date"></label><label class="field">退場日 <input name="to" type="date"></label></div>
+      <p class="muted small">参画日の空欄は登録した日、退場日の空欄は未定（9999-12-31）です。退場日を過ぎると割当の候補・負荷・メンバーの状況から外れますが、それまでの実績は集計に残ります。</p>
+    </div>
+    <footer><button type="button" class="btn danger ghost" id="memberDeleteBtn">削除</button><span class="spacer"></span><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">保存</button></footer>
+  </form>
+</dialog>
+
+<dialog id="groupDialog" class="dlg small-dlg">
+  <form method="dialog" id="groupForm" autocomplete="off">
+    <header><h3>グループ・会社</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body">
+      <label class="field">名前 <input name="name" required></label>
+      <label class="field">種類 <select name="kind"><option value="team">チーム</option><option value="dept">自社・部署</option><option value="bp">BP会社（割当は会社宛て）</option></select></label>
+      <p class="muted small">BP会社にすると、他社の人からは個人を指定して割り当てできなくなり、会社宛ての割当になります。個人への振り分けは、その会社のメンバーが行います。</p>
+      <div class="grid-2"><label class="field">開始日 <input name="from" type="date"></label><label class="field">終了日（解散・契約終了） <input name="to" type="date"></label></div>
+      <p class="muted small">開始日の空欄は登録した日、終了日の空欄は未定です。終了日を過ぎると割当や絞り込みの候補から外れます（実績は残ります）。</p>
+      <label class="field">メモ（窓口・契約の注意など） <textarea name="note" rows="2"></textarea></label>
+    </div>
+    <footer><button type="button" class="btn danger ghost" id="groupDeleteBtn">削除</button><span class="spacer"></span><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">保存</button></footer>
+  </form>
+</dialog>
+
+<dialog id="recordDialog" class="dlg small-dlg">
+  <form method="dialog" id="recordForm" autocomplete="off">
+    <header><h3 id="recordDlgTitle">記録</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body">
+      <label class="field">タスク <select name="taskId"></select></label>
+      <label class="field" id="recLabelField">内容（タスク未割当の場合） <input name="label"></label>
+      <label class="field">タグ <input name="tags" list="tagNames"></label>
+      <div class="grid-3"><label class="field">日付 <input type="date" name="date" required></label><label class="field">開始 <input type="time" name="start" required></label><label class="field">終了 <input type="time" name="end" required></label></div>
+      <output id="recDurOut" class="muted small"></output>
+      <label class="field">メモ <input name="note"></label>
+      <div id="recQty"></div>
+    </div>
+    <footer><button type="button" class="btn danger ghost" id="recordDeleteBtn">削除</button><span class="spacer"></span><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">保存</button></footer>
+  </form>
+</dialog>
+
+<dialog id="pickDialog" class="dlg"><form method="dialog">
+  <header><h3 id="pickTitle">タスクを選ぶ</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+  <div class="dlg-body"><p id="pickSub" class="muted small"></p><input id="pickSearch" type="search" placeholder="絞り込み、または新しいタスク名を入力" autocomplete="off"><div id="pickList" class="pick-list"></div></div>
+</form></dialog>
+
+<dialog id="promptDialog" class="dlg small-dlg"><form method="dialog" id="promptForm">
+  <header><h3 id="promptTitle"></h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+  <div class="dlg-body"><p id="promptText" class="muted"></p><div id="promptFields"></div></div>
+  <footer><button type="button" class="btn ghost" id="promptAlt" hidden></button><span class="spacer"></span><button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary" id="promptOk">OK</button></footer>
+</form></dialog>
+
+<div id="overlay" class="overlay" hidden></div>
+<datalist id="projectNames"></datalist><datalist id="categoryNames"></datalist><datalist id="tagNames"></datalist><datalist id="unitNames"></datalist><datalist id="skillNames"></datalist>
+<div id="toast" class="toast" role="status" hidden></div>
+
+<script src="js/util.js"></script>
+<script src="js/crdt.js"></script>
+<script src="js/store.js"></script>
+<script src="js/analysis.js"></script>
+<script src="js/sync.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/dialogs.js"></script>
+<script src="js/team.js"></script>
+<script src="js/report.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/notify.js"></script>
+<script src="js/demo.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

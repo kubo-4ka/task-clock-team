@@ -1,0 +1,160 @@
+const test = require('node:test'), assert = require('node:assert');
+const { device, memDir, clock } = require('./harness');
+const CRDT = require('../js/crdt.js');
+const tick = (m = 1) => { clock.t += m * 60000; };
+async function team(n) {
+  const dir = memDir(), ds = [];
+  for (let i = 0; i < n; i++) { const d = device('dev' + i); d.connect(dir); d.run(`store.settings.me='m${i}'; createEnt('member',{name:'人${i}',no:${i + 1}},'m${i}'); commit()`); ds.push(d); tick(); }
+  const all = async (r = 2) => { for (let k = 0; k < r; k++) for (const d of ds) await d.sync(); };
+  await all(); return { ds, dir, all };
+}
+const edit = (d, f) => { tick(); d.run(`updateTask('t1',${JSON.stringify(f)}); commit()`); };
+const T = d => d.j(`store.ents.task.get('t1')`), C = d => d.j(`listConflicts().map(c=>[c.field,c.options.map(o=>o.v)])`);
+async function withTask(n) { const t = await team(n); t.ds[0].run(`createEnt('task',{title:'設計',due:'2026-12-18',assigneeId:'m1'},'t1'); commit()`); await t.all(); return t; }
+
+test('全員に届く・空回りの書き込みをしない', async () => {
+  const { ds, dir, all } = await withTask(3);
+  for (const d of ds) assert.equal(T(d).title, '設計');
+  assert.equal(ds[2].run('members().length'), 3);
+  const writes = () => [...dir.dirs.values()].reduce((a, x) => a + x.writes(), 0), w = writes();
+  await all(3); assert.equal(writes(), w);
+});
+test('別々の項目の同時変更は競合せず両方残る', async () => {
+  const { ds, all } = await withTask(3);
+  edit(ds[0], { due: '2026-12-25' }); edit(ds[1], { title: '外部設計' }); await all();
+  for (const d of ds) { assert.equal(T(d).due, '2026-12-25'); assert.equal(T(d).title, '外部設計'); assert.deepEqual(C(d), []); }
+});
+test('相手の変更を見てから直したものは競合しない', async () => {
+  const { ds, all } = await withTask(2);
+  edit(ds[0], { due: '2026-12-25' }); await all(); edit(ds[1], { due: '2026-12-28' }); await all();
+  for (const d of ds) { assert.equal(T(d).due, '2026-12-28'); assert.deepEqual(C(d), []); }
+});
+test('同じ項目の同時変更は全員に競合として見え、1人が選べば全員で解消', async () => {
+  const { ds, all } = await withTask(3);
+  edit(ds[0], { due: '2026-12-25' }); edit(ds[1], { due: '2026-12-21' }); await all();
+  for (const d of ds) assert.deepEqual(C(d), [['due', ['2026-12-21', '2026-12-25']]]);
+  tick(); ds[2].run(`resolveConflict(listConflicts()[0],'2026-12-25'); commit()`); await all();
+  for (const d of ds) { assert.equal(T(d).due, '2026-12-25'); assert.deepEqual(C(d), []); }
+});
+test('3人の同時変更は候補3つ。同じ値なら競合にしない', async () => {
+  const { ds, all } = await withTask(3);
+  ds.forEach((d, i) => edit(d, { title: 'x' + i })); await all(); assert.equal(C(ds[0])[0][1].length, 3);
+  ds.forEach(d => edit(d, { title: '同じ' })); await all(); for (const d of ds) assert.deepEqual(C(d), []);
+});
+test('削除と編集の同時発生は競合。普通の削除は競合しない', async () => {
+  const { ds, all } = await withTask(2);
+  tick(); ds[0].run(`removeEnt('task','t1'); commit()`); edit(ds[1], { title: '変更' }); await all();
+  for (const d of ds) { assert.equal(C(d).length, 1); assert.equal(C(d)[0][0], 'del'); }
+  tick(); ds[1].run(`resolveConflict(listConflicts()[0], false); commit()`); await all();
+  for (const d of ds) { assert.equal(T(d).del, false); assert.equal(T(d).title, '変更'); assert.deepEqual(C(d), []); }
+  tick(); ds[1].run(`removeEnt('task','t1'); commit()`); await all();
+  for (const d of ds) { assert.ok(T(d).del); assert.deepEqual(C(d), []); }
+});
+test('実績は新しい方・削除も伝わる。月ごとのファイルに分かれる', async () => {
+  const { ds, dir, all } = await withTask(2);
+  ds[0].run(`putRecord({id:'r1',taskId:'t1',startedAt:${clock.t - 36e5},endedAt:${clock.t}}); commit()`); await all();
+  assert.equal(ds[1].run(`taskActualSec('t1')`), 3600);
+  assert.ok([...dir.dirs.get('records').files.keys()].includes('dev0_202612.json'));
+  tick(); ds[0].run(`deleteRecord('r1'); commit()`); await all(); assert.equal(ds[1].run(`taskActualSec('t1')`), 0);
+});
+test('計測中の状況が他の人から見える', async () => {
+  const { ds, all } = await withTask(2);
+  ds[1].run(`startTimer({taskId:'t1'}); commit()`); await all(); assert.equal(ds[0].run(`liveOf('m1').timer.label`), '設計');
+  ds[1].run(`stopTimer(); commit()`); await all(); assert.equal(ds[0].run(`liveOf('m1').timer`), null);
+});
+test('壊れたファイル・不正なIDがあっても止まらない', async () => {
+  const { ds, dir, all } = await withTask(2);
+  dir.dirs.get('state').files.set('broken.json', { text: '{"app":', v: 9999 });
+  dir.dirs.get('state').files.set('evil.json', { text: JSON.stringify({ app: 'TaskClockTeam', ents: { task: [{ id: '"><img>', m: { vv: {}, d: {}, x: {} } }] } }), v: 9998 });
+  await all(); assert.equal(ds[0].run('sync.S.bad.size'), 1); assert.equal(ds[0].run('store.ents.task.size'), 1);
+});
+test('番号の重なりは後から登録した側が振り直される', async () => {
+  const dir = memDir(), a = device('A'), b = device('B');
+  for (const [d, n] of [[a, 'ma'], [b, 'mb']]) { tick(); d.connect(dir); d.run(`store.settings.me='${n}'; createEnt('member',{name:'${n}',no:nextMemberNo()},'${n}'); commit()`); }
+  for (let i = 0; i < 4; i++) { await a.sync(); await b.sync(); }
+  for (const d of [a, b]) assert.deepEqual(d.j('members().map(m=>[m.id,m.no])'), [['ma', 1], ['mb', 2]]);
+});
+test('乱数の変更を併合：順番によらず一致する', () => {
+  let seed = 7; const rnd = n => (seed = (seed * 48271) % 2147483647) % n;
+  for (let round = 0; round < 200; round++) {
+    const base = { id: 'e' }; CRDT.write(base, { a: 0, b: 0 }, { dev: 'x', by: '', at: 0 });
+    const rep = [0, 1, 2, 3].map(() => structuredClone(base));
+    for (let i = 0; i < 25; i++) { const k = rnd(4); if (rnd(3)) CRDT.write(rep[k], { [rnd(2) ? 'a' : 'b']: rnd(4) }, { dev: 'd' + k, by: '', at: rnd(50) }); else rep[k] = CRDT.merge(rep[k], structuredClone(rep[rnd(4)])); }
+    const fold = o => o.map(i => structuredClone(rep[i])).reduce((x, y) => CRDT.merge(x, y));
+    const view = e => CRDT.key([e.a, e.b, e.m.vv, Object.fromEntries(Object.entries(e.m.x).map(([f, l]) => [f, l.map(s => s.v)]))]);
+    const want = view(fold([0, 1, 2, 3]));
+    for (const o of [[3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1, 2, 0]]) assert.equal(view(fold(o)), want);
+  }
+});
+
+/* ---- 分析 ---- */
+function solo() { clock.t = new Date(2026, 11, 14, 9, 0).getTime(); const d = device('S'); d.run(`store.settings.me='m'; createEnt('member',{name:'私',no:1},'m'); commit()`); return d; }
+const add = (d, f) => d.run(`addTask(${JSON.stringify({ state: 'next', assigneeId: 'm', ...f })}).id`);
+const load = d => d.j(`memberLoad('m')`);
+test('負荷：1日8h×5日で 20h → 50%。時間外は不要', () => {
+  const d = solo(); add(d, { title: 'a', due: '2026-12-18', estimateMin: 1200 }); d.run('commit()');
+  assert.equal(load(d).pct, 50); assert.equal(load(d).short, null);
+});
+test('時間外不可避：水曜までに 30h は 24h しか空きがなく 6h 不足', () => {
+  const d = solo(); add(d, { title: 'a', due: '2026-12-16', estimateMin: 1800 }); d.run('commit()');
+  const l = load(d); assert.deepEqual([l.short.min, l.short.due, l.status], [360, '2026-12-16', 'over']);
+});
+test('時間外不可避：遠い期限に余裕があっても、手前の期限で判定する', () => {
+  const d = solo(); add(d, { title: 'a', due: '2026-12-15', estimateMin: 1020 }); add(d, { title: 'b', due: '2026-12-31', estimateMin: 60 }); d.run('commit()');
+  assert.equal(load(d).short.due, '2026-12-15');
+});
+test('休暇・今日の実績・進捗・中断が負荷に反映される', () => {
+  const d = solo(); const id = add(d, { title: 'a', due: '2026-12-15', estimateMin: 960 }); d.run('commit()');
+  assert.equal(load(d).short, null);
+  d.run(`patchEnt('member','m',{daysOff:['2026-12-15']}); commit()`); assert.equal(load(d).short.min, 480);
+  d.run(`updateTask('${id}',{progress:50}); commit()`); assert.equal(load(d).short, null);
+  clock.t = new Date(2026, 11, 14, 13, 0).getTime();
+  d.run(`putRecord({startedAt:${clock.t - 4 * 36e5},endedAt:${clock.t}}); commit()`); assert.equal(load(d).short.min, 240);
+  d.run(`updateTask('${id}',{state:'later'}); commit()`); assert.equal(load(d).short, null);
+});
+test('タスク不足を検出する', () => { const d = solo(); add(d, { title: 'a', due: '2026-12-18', estimateMin: 300 }); d.run('commit()'); assert.equal(load(d).status, 'under'); });
+test('祝日・年末の休日登録を勤務日から除く', () => {
+  const d = solo(); d.run(`setCfg({holidays:[{date:'2026-12-29',name:'年末'}]}); commit()`);
+  assert.deepEqual(['2026-12-29', '2027-01-01', '2026-12-28'].map(k => d.run(`isWorkday('${k}')`)), [false, false, true]);
+});
+test('問題検出：期限超過・間に合わない・詰まり・担当なし', () => {
+  const d = solo(); add(d, { title: '超過', due: '2026-12-11' }); add(d, { title: '不足', due: '2026-12-15', estDays: 4 }); add(d, { title: '詰', issue: { kind: '回答待ち', text: '', at: clock.t - 4 * 864e5 } }); add(d, { title: '無', assigneeId: '' }); d.run('commit()');
+  const a = d.j(`teamAlerts().map(a=>a.title+':'+a.label+':'+a.sev)`);
+  for (const x of ['超過:期限超過:critical', '不足:期限に間に合わない見込み:critical', '詰:回答待ち:critical', '無:担当なし:warning']) assert.ok(a.includes(x), x + ' / ' + a);
+});
+test('生産性：15時間で XX案件のCD 300ステップ', () => {
+  const d = solo(); const id = d.run(`addTask({title:'実装',assigneeId:'m',projectId:findOrCreateProject('XX案件'),category:'CD',quants:[{id:'q',unit:'ステップ',plan:300,done:300}]}).id`);
+  d.run(`putRecord({taskId:'${id}',startedAt:${clock.t - 15 * 36e5},endedAt:${clock.t}}); updateTask('${id}',{doneAt:${clock.t}}); commit()`);
+  assert.equal(d.run(`productivityLine(productivity(0,now()).rows[0])`), '15.0時間で XX案件のCD 300ステップ（20ステップ/時）');
+  assert.equal(d.j(`suggestEstimate('x','CD','ステップ',100)`).min, 300);
+});
+test('BP所属の個人へは、同じ会社の人だけが割り当てられる', () => {
+  const d = solo(); d.run(`createEnt('group',{name:'B社',kind:'bp'},'g'); createEnt('member',{name:'b1',groups:['g']},'b1'); createEnt('member',{name:'b2',groups:['g']},'b2'); commit()`);
+  assert.equal(d.run(`canAssignTo('b1')`), false); assert.equal(d.run(`canAssignTo('b1','b2')`), true); assert.deepEqual(d.j(`loadUnits().map(u=>u.name)`), ['私', 'B社']);
+});
+test('繰り返しは同時に完了しても次回が1件、期日変更は履歴に残る', async () => {
+  const { ds, all } = await withTask(2); ds[0].run(`updateTask('t1',{repeat:'weekly'}); commit()`); await all();
+  for (const d of ds) { tick(); d.run(`updateTask('t1',{doneAt:now()}); commit()`); } await all();
+  assert.equal(ds[0].run('openTasks().length'), 1); assert.deepEqual(C(ds[0]), []);
+  edit(ds[0], { due: '2026-12-30' }); assert.equal(T(ds[0]).dueLog.length, 1);
+});
+test('個人版の JSON を取り込める（2回でも重複しない）', () => {
+  const d = solo(); d.ctx.__x = { projects: [{ id: 'p_1', title: 'A' }], tasks: [{ id: 't_1', title: 'x', projectId: 'p_1', done: false }], records: [{ id: 'r_1', taskId: 't_1', startedAt: 1e12, endedAt: 1e12 + 36e5, kind: 'actual' }, { id: 'r_2', startedAt: 1e12, kind: 'plan' }] };
+  assert.deepEqual(d.j('importTaskClock(__x)'), { p: 1, t: 1, r: 1 }); assert.deepEqual(d.j('importTaskClock(__x)'), { p: 0, t: 0, r: 0 });
+});
+test('チーム外タスクは負荷・問題一覧・集計に入らず、本人のホームには出る', () => {
+  const d = solo(); add(d, { title: '兼務先', due: '2026-12-11', estimateMin: 600, outside: true }); d.run('commit()');
+  const id = d.run(`tasks().find(t=>t.title==='兼務先').id`);
+  d.run(`putRecord({taskId:'${id}',startedAt:${clock.t - 2 * 36e5},endedAt:${clock.t}}); commit()`);
+  assert.equal(load(d).minWin, 0);
+  assert.ok(!d.j(`teamAlerts().filter(a=>!a.outside).map(a=>a.title)`).includes('兼務先'));
+  assert.ok(d.j(`myAlerts().map(a=>a.title)`).includes('兼務先'));
+  assert.equal(d.run(`recordsInRange(0, now(), {team:true}).length`), 0);
+  assert.equal(d.run(`recordsInRange(0, now()).length`), 1);
+});
+test('チームに関わる割合で、チームに使える時間が減る', () => {
+  const d = solo(); d.run(`patchEnt('member','m',{teamPct:50}); commit()`);
+  assert.equal(d.run(`memberCap(getMember('m'))`), 240);
+  add(d, { title: 'a', due: '2026-12-18', estimateMin: 600 }); d.run('commit()');
+  assert.equal(load(d).capWin, 240 * 5);
+});
