@@ -5,7 +5,7 @@
 
 # DEMO
 
-https://kubo-4ka.github.io/task-clock/
+https://kubo-4ka.github.io/task-clock-team/
 
 ## はじめ方
 
