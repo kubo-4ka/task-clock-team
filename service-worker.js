@@ -1,8 +1,8 @@
 /* アプリ本体をキャッシュしてオフラインでも起動できるようにする（データはIndexedDB） */
-const CACHE = 'task-clock-team-v1.1.0';
+const CACHE = 'task-clock-team-v1.2.0';
 const CORE = [
   './', './index.html', './css/style.css', './css/team.css',
-  './js/util.js', './js/crdt.js', './js/store.js', './js/analysis.js', './js/sync.js', './js/ui.js', './js/dialogs.js', './js/team.js', './js/report.js', './js/settings.js', './js/notify.js', './js/demo.js', './js/app.js',
+  './js/util.js', './js/crdt.js', './js/store.js', './js/analysis.js', './js/sync.js', './js/ui.js', './js/dialogs.js', './js/team.js', './js/report.js', './js/settings.js', './js/csvio.js', './js/notify.js', './js/demo.js', './js/app.js',
   './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png'
 ];
 self.addEventListener('install', e => {

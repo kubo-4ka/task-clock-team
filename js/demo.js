@@ -195,9 +195,9 @@ function buildDemo() {
   const tpl = (title, f) => ({ title, ...f }), RTC = new Map();
   const RT = (key, i) => { const k = key + i; if (!RTC.has(k)) { const { dw, hm, repeat, ...f } = T[key]; RTC.set(k, meetTask(`${T[key].title}・${monthNo(i)}月`, { ...f, mi: i, rkey: key, dw, hm, rep: repeat, createdAt: at(D(i, 1), H(8, 30)) })); } return RTC.get(k); };
   const T = {
-    asakai: tpl('朝会（チーム）', { assigneeId: 'm_atag', repeat: 'weekday', estimateMin: 15, dw: 0, hm: '09:00', createdAt: at(START, H(9)) }),
-    teamwk: tpl('チーム定例（週次）', { assigneeId: 'm_taka', repeat: 'weekly', dw: 1, hm: '16:00', createdAt: at(START, H(9)) }),
-    tenmt: tpl('天龍ソフト 社内定例（週次）', { groupId: 'g_ten', outside: true, createdBy: 'm_aka', repeat: 'weekly', estimateMin: 30, dw: 1, hm: '17:00', createdAt: at(START, H(9)) }),
+    asakai: tpl('朝会（チーム）', { assigneeId: 'm_atag', groupId: 'g_dev', groupOk: true, repeat: 'weekday', estimateMin: 15, dw: 0, hm: '09:00', createdAt: at(START, H(9)) }),
+    teamwk: tpl('チーム定例（週次）', { assigneeId: 'm_taka', groupId: 'g_dev', groupOk: true, repeat: 'weekly', dw: 1, hm: '16:00', createdAt: at(START, H(9)) }),
+    tenmt: tpl('天龍ソフト 社内定例（週次）', { groupId: 'g_ten', groupOk: true, outside: true, createdBy: 'm_aka', repeat: 'weekly', estimateMin: 30, dw: 1, hm: '17:00', createdAt: at(START, H(9)) }),
     salesmt: tpl('販売管理 案件定例', { assigneeId: 'm_atag', projectId: 'p_sales', category: 'プロジェクト管理', repeat: 'weekly', dw: 3, hm: '13:30', createdAt: at(START, H(9)) }),
     logimt: tpl('物流連携 案件定例', { assigneeId: 'm_myok', projectId: 'p_logi2', category: 'プロジェクト管理', repeat: 'weekly', dw: 4, hm: '13:30', createdAt: at(START, H(9)) }),
     bunai: tpl('部内会議', { assigneeId: 'm_taka', repeat: 'weekly', dw: 2, hm: '10:00', createdAt: at(START, H(9)) }),

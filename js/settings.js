@@ -35,6 +35,18 @@ function renderSettings() {
     !isManager() ? '' : panel('休日', `<div class="weekday-pick"><span class="muted small">休みの曜日</span>${WEEKDAYS.map((w, i) => `<label class="check"><input type="checkbox" data-wd="${i}" ${c.offWeekdays.includes(i) ? 'checked' : ''}>${w}</label>`).join('')}</div>${inChk('data-cfg', 'nationalHolidays', '日本の祝日を休日にする（自動計算）', c.nationalHolidays)}
       <h3 class="sub-h">会社の休日・出勤日</h3><div class="row-gap"><input type="date" id="holDate" aria-label="日付"><input id="holName" placeholder="名前（年末休暇など）" class="grow" aria-label="名前"><select id="holWork" aria-label="種類"><option value="">休日</option><option value="1">出勤日</option></select><button class="btn ghost small" data-act="add-hol">追加</button></div>
       <div class="hol-list">${c.holidays.map(h => `<div class="hol-row ${h.work ? 'work' : ''}"><span class="d">${esc(h.date)}</span><span>${esc(h.name)}${h.work ? ' <span class="chip">出勤日</span>' : ''}</span><button class="mini-btn" data-act="del-hol" data-id="${esc(h.date)}">削除</button></div>`).join('')}</div><p class="muted small">祝日の移動など、計算と違う日はここで登録した内容が優先されます。チーム全員に反映されます。</p>`),
+    !isManager() ? '' : panel('CSVの取り込み・書き出し', `<p class="muted small">メンバー・所属・案件・タスクを CSV（Excel で開ける形式）で書き出し・取り込みできます。大量の登録は、書き出した CSV（または ひな形）を Excel で編集して取り込むのが楽です。既存の WBS も、列の見出しを合わせればそのまま取り込めます。</p>
+      <p>CSVのフォルダ：<b>${s.csvCustom ? esc(s.csvDirName || '選んだフォルダ') : '共有フォルダの中の csv フォルダ'}</b></p>
+      <div class="btn-row"><button class="btn primary" data-act="csv-import">取り込む…</button><button class="btn ghost" data-act="csv-export">今のデータを書き出す</button><button class="btn ghost" data-act="csv-template">ひな形を書き出す</button></div>
+      <div class="btn-row"><button class="btn ghost small" data-act="csv-choose">別のフォルダを選ぶ</button>${s.csvCustom ? '<button class="btn ghost small" data-act="csv-reset">共有フォルダの csv に戻す</button>' : ''}</div>
+      <details class="small"><summary>取り込みのきまり</summary><ul class="tips">
+        <li>1行目は見出し。列の順番は自由で、使わない列は無視します。見出しは別名も使えます（例：タスク名＝作業名・作業項目、担当＝担当者、着手予定＝開始日・予定開始、期限＝終了日・予定終了、想定時間＝予定工数・見積工数、人日の列は 1人日＝基準の作業時間 で換算）</li>
+        <li>文字コードは UTF-8・Shift_JIS のどちらでも可（自動判別）。書き出しは UTF-8（BOM付き）</li>
+        <li>ID の列があればその行を更新、なければ 名前（案件は識別コード→通称、タスクは 案件＋タスク名）で探し、無ければ追加します。空欄のセルは今の値のまま</li>
+        <li>ファイル名に「メンバー」「所属」「案件」「タスク」が入っていれば種類を判別します（確認画面で変更可）。複数のファイルをまとめて選ぶと、所属→メンバー→案件→タスク の順に取り込みます</li>
+        <li>タスクの案件は 識別コード・通称・正式名称のどれでも可。無い案件は新しく作ります。WBS番号の列はタスク名の頭に付けます</li>
+        <li>状態：Inbox／Next／Waiting／Calendar／Later／完了（「進行中」「未着手」「済」なども可）。日付は 2026/12/14・2026-12-14・12/14・Excel の日付のどれでも</li>
+        <li>おかしい行は、行番号と理由を出してその行だけ外します。直してもう一度取り込めば、同じものは更新になります</li></ul></details>`),
     !isManager() ? '' : panel('バックアップ', `<p class="muted small">チームの全データ（タスク・案件・メンバー・実績）を1つのファイルに書き出します。この端末を開いている間に、周期を過ぎていれば自動で書き出します（サブリーダー以上の端末で設定）。</p>
       <div class="grid-2">${inSel('data-set', 'backupEvery', '周期', s.backupEvery, [['off', 'しない'], ['daily', '毎日'], ['weekly', '毎週'], ['monthly', '毎月']])}${inNum('data-set', 'backupKeep', '残す数（古いものから消す）', s.backupKeep, 'min="1" max="200"')}</div>
       <p>保存先：<b>${s.backupCustom ? esc(s.backupDirName || '選んだフォルダ') : '共有フォルダの中の backup フォルダ'}</b></p>

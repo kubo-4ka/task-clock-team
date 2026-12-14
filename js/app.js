@@ -59,7 +59,7 @@ async function endOfDay() {
   renderAll();
 }
 function bindEvents() {
-  bindDialogs(); bindSettings();
+  bindDialogs(); bindSettings(); bindCsv();
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-view]'); if (b) setView(b.dataset.view); });
   $('#quickStartBtn').onclick = quickStart; $('#interruptBtn').onclick = interrupt; $('#stopBtn').onclick = () => doStop(); $('#doneStopBtn').onclick = () => doStop({ complete: true });
   $('#timerMenuBtn').onclick = e => { e.stopPropagation(); $('#timerMenu').hidden = !$('#timerMenu').hidden; };

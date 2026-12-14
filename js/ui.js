@@ -98,7 +98,7 @@ function startForTask(id) {
   const t = getTask(id);
   startTimer({ taskId: id });
   // 着手したら Inbox・中断から Next へ。グループ宛てなら自分の担当にする
-  if (t && isMyGroupTask(t) && !t.outside) updateTask(id, { assigneeId: me() }); // グループ共有のチーム外タスクは担当を決めない
+  if (t && isMyGroupTask(t) && !t.outside && !t.groupOk) updateTask(id, { assigneeId: me() }); // グループ共有のチーム外タスクは担当を決めない
   if (t && isMine(t) && ['inbox', 'later'].includes(t.state)) updateTask(id, { state: 'next' });
   reopenDay(); commit();
   toast(`計測開始: ${t ? t.title : ''}`);
@@ -225,7 +225,8 @@ function taskCard(t, { stateSelect = false, showWho = false } = {}) {
   if (t.projectId) chips.push(`<span class="chip proj" style="--pc:${projColor(t.projectId)}">${esc(projectTitle(t.projectId))}</span>`);
   if (t.kind && !(t.kind === '案件' && t.projectId)) chips.push(`<span class="chip">${esc(t.kind)}</span>`);
   if (t.category) chips.push(`<span class="chip">${esc(t.category)}</span>`);
-  if (showWho || !isMine(t)) chips.push(`<span class="chip who">👤 ${esc(assigneeLabel(t))}</span>`);
+  if (t.groupOk && t.groupId) chips.push(`<span class="chip who" title="グループ宛て（担当者を決めなくて問題なし）">👥 ${esc(groupName(t.groupId))}${t.assigneeId ? `・進行 ${esc(assigneeLabel(t))}` : ''}</span>`);
+  else if (showWho || !isMine(t)) chips.push(`<span class="chip who">👤 ${esc(assigneeLabel(t))}</span>`);
   if (!stateSelect && !t.doneAt) chips.push(`<span class="chip">${t.held ? '中断中' : STATE_LABELS[t.state]}</span>`);
   t.tags.forEach(x => chips.push(`<span class="chip">#${esc(x)}</span>`));
   t.quants.filter(q => q.unit).forEach(q => { const d = qtyDone(t, q), p = num(q.plan); chips.push(`<span class="chip qty" title="実績の累計 / 予定">${d || !p ? `${esc(fmtQty(d))}${p ? '/' + esc(fmtQty(p)) : ''}` : esc(fmtQty(p))}${esc(q.unit)}</span>`); });
@@ -236,7 +237,7 @@ function taskCard(t, { stateSelect = false, showWho = false } = {}) {
   chips.push(estBar(t));
   const id = esc(t.id), mine = isMine(t) || isMyGroupTask(t);
   const sel = stateSelect && !t.doneAt ? `<select class="state-select" data-state-of="${id}" title="状態を移動">${options(STATES.map(s => [s, STATE_LABELS[s]]), t.state)}</select>` : '';
-  const take = isMyGroupTask(t) && !t.doneAt && !t.outside ? `<button class="mini-btn" data-act="take" data-id="${id}">引き受ける</button>` : '';
+  const take = isMyGroupTask(t) && !t.doneAt && !t.outside && !t.groupOk ? `<button class="mini-btn" data-act="take" data-id="${id}">引き受ける</button>` : '';
   return `<article class="task ${t.doneAt ? 'done' : ''} ${running ? 'running' : ''}" style="--pc:${projColor(t.projectId)}">
     <button class="task-check" data-act="done" data-id="${id}" title="${t.doneAt ? '未完了に戻す' : '完了'}" aria-label="${t.doneAt ? '未完了に戻す' : '完了'}">${t.doneAt ? '✓' : ''}</button>
     <div class="task-body" data-act="edit-task" data-id="${id}" tabindex="0" role="button"><div class="task-title">${esc(t.title)}</div><div class="task-meta">${chips.join('')}</div></div>
@@ -292,7 +293,7 @@ function renderHome() {
   const recs = recordsInRange(t0, t1, { member: me() });
   const actSec = recs.reduce((a, r) => a + r.durationSec, 0);
   const ws = workSession(recs), gaps = sessionGaps(ws), gapSec = gaps.reduce((a, [s, e]) => a + (e - s) / 1000, 0);
-  const mine = openTasks().filter(t => isMine(t)), grp = openTasks().filter(isMyGroupTask);
+  const mine = openTasks().filter(t => isMine(t)), grp = openTasks().filter(t => isMyGroupTask(t) && !isMine(t));
   const today = mine.filter(isToday), doneToday = tasks().filter(t => t.doneAt >= t0 && isMine(t));
   const alerts = myAlerts().filter(a => a.sev !== 'info' && !isSnoozed(a));
   const base = baseSecOf(key), hol = holidayName(key), l = memberLoad(me()), ot = monthOvertime(me());
@@ -308,10 +309,12 @@ function renderHome() {
   const cal = mine.filter(t => !isToday(t) && dueKey(t) === key);
   const carry = mine.filter(t => store.settings.today[t.id] && store.settings.today[t.id] < key);
   const list = [...today, ...cal].sort(taskSort);
-  $('#todayHint').textContent = list.length ? `残り ${fmtMin(list.reduce((a, t) => a + remainMin(t), 0))}` : '';
+  const rem = list.reduce((a, t) => a + remainMin(t), 0), th = $('#todayHint');
+  th.textContent = rem ? `タスク全体の残り ${fmtMin(rem)}` : '';
+  th.title = rem ? `ここに並んだタスクの、残りの想定時間の合計です（今日1日分の量ではありません）。\nタスクごとに 想定時間×(100%−進捗%)、進捗が無ければ 想定時間−実績 で出します。\n${list.filter(t => remainMin(t)).map(t => `・${taskTitle(t)}：${fmtMin(remainMin(t))}`).join('\n')}` : '';
   $('#todayList').innerHTML = (carry.length ? `<div class="empty">前日までの Today に未完了が ${carry.length}件 <button class="btn small primary" data-act="carry">今日に引き継ぐ</button> <button class="btn small ghost" data-act="carry-clear">外す</button></div>` : '')
     + (list.length ? list.map(t => taskCard(t)).join('') : '<div class="empty">Next などの ☆ で今日やることを選びます</div>')
-    + (grp.length ? `<h3 class="sub-h">所属グループ宛て（担当が決まっていません）</h3>${grp.sort(taskSort).slice(0, 5).map(t => taskCard(t)).join('')}` : '')
+    + (grp.length ? `<h3 class="sub-h">所属グループ宛て${grp.some(t => t.groupOk) ? (grp.some(t => !t.groupOk) ? '（担当未定のもの・定例など）' : '（定例など）') : '（担当が決まっていません）'}</h3>${grp.sort(taskSort).slice(0, 5).map(t => taskCard(t)).join('')}` : '')
     + (doneToday.length ? `<details><summary>今日完了 ${doneToday.length}件</summary><div class="task-list">${doneToday.map(t => taskCard(t)).join('')}</div></details>` : '');
   $('#alertList').innerHTML = alerts.length ? alerts.slice(0, 10).map(a => alertRow(a)).join('') + (alerts.length > 10 ? `<p class="muted small">ほか ${alerts.length - 10}件</p>` : '') : '<div class="empty">問題はありません 👍</div>';
   renderTimeline(recs, gaps, ws);

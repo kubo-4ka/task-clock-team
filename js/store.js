@@ -1,7 +1,7 @@
 'use strict';
 /* データ層：チームの共有データ（IndexedDB）と、この端末だけの設定（localStorage） */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const NS = DEMO ? 'taskClockTeamDemo' : 'taskClockTeam';
 const LS_SETTINGS = NS + '.settings', LS_TIMER = NS + '.timer';
@@ -30,7 +30,7 @@ const DEFAULTS = {
   task: {
     title: '', kind: '案件', projectId: '', category: '', tags: [], note: '', state: 'inbox', priority: 'mid',
     assigneeId: '', groupId: '', start: '', due: '', estimateMin: 0, estDays: 0, progress: 0, repeat: '', review: '',
-    quants: [], inputs: [], outputs: [], issue: null, held: null, dueLog: [], interrupt: false, outside: false,
+    quants: [], inputs: [], outputs: [], issue: null, held: null, dueLog: [], interrupt: false, outside: false, groupOk: false,
     doneAt: 0, createdAt: 0, createdBy: '', assignedAt: 0, assignedBy: '', del: false
   },
   decision: { taskId: '', memberId: '', groupId: '', by: '', at: 0, actions: [], reason: '', before: 0, after: 0, overAccepted: false, createdAt: 0, del: false },
@@ -52,12 +52,12 @@ const FIELD_LABELS = {
   title: '名前', name: '名前', kind: '大分類', projectId: '案件', category: '工程・分類', tags: 'タグ', note: 'メモ', state: '状態', priority: '優先度', assigneeId: '担当者', groupId: '担当グループ',
   start: '着手予定', due: '期限', estimateMin: '想定時間', estDays: '想定日数', progress: '進捗', repeat: '繰り返し', review: '確認日', quants: '数量', inputs: 'インプット', outputs: 'アウトプット',
   issue: '課題・詰まり', doneAt: '完了', dueLog: '期限の変更履歴', del: '削除', groups: '所属', role: '役割', mainWork: 'メイン担当', skills: '経験分野', certs: '資格', capMin: '1日の稼働時間', teamPct: 'チームに関わる割合', outside: 'チーム外', overPct: '過負荷の閾値', underPct: '不足の閾値',
-  daysOff: '休暇', active: '在籍', code: '識別コード', formal: '正式名称', from: '参画・開始日', to: '退場・終了日', no: '番号', archived: 'アーカイブ', budgetMin: '予算工数', leaderId: '責任者', color: '色', baseMinutes: '基準時間', offWeekdays: '休みの曜日', nationalHolidays: '祝日', holidays: '休日一覧', kinds: '大分類の一覧', units: '単位の一覧', categories: '工程の一覧', process: '開発の進め方',
+  daysOff: '休暇', active: '在籍', groupOk: 'グループ宛てで問題なし', code: '識別コード', formal: '正式名称', from: '参画・開始日', to: '退場・終了日', no: '番号', archived: 'アーカイブ', budgetMin: '予算工数', leaderId: '責任者', color: '色', baseMinutes: '基準時間', offWeekdays: '休みの曜日', nationalHolidays: '祝日', holidays: '休日一覧', kinds: '大分類の一覧', units: '単位の一覧', categories: '工程の一覧', process: '開発の進め方',
   windowDays: '負荷を見る日数', staleDays: '放置とみなす日数', issueDays: '課題長期化の日数', groupWaitDays: '未割当の日数', silentHours: '未更新とみなす時間', monthOverLimitHours: '月の時間外の上限', bpAggregate: 'BPの会社単位表示', createdBy: '登録者'
 };
 
 const LOCAL_DEFAULTS = {
-  me: '', viewMode: 'simple', showNavBack: true, backupEvery: 'off', backupKeep: 10, backupLastAt: 0, backupError: '', backupCustom: false, backupDirName: '', reportProjName: 'short', theme: 'middle', density: 'normal', navPosition: 'auto', clockEnabled: true, durUnit: 'hm',
+  me: '', viewMode: 'simple', showNavBack: true, memberSort: 'company', csvCustom: false, csvDirName: '', backupEvery: 'off', backupKeep: 10, backupLastAt: 0, backupError: '', backupCustom: false, backupDirName: '', reportProjName: 'short', theme: 'middle', density: 'normal', navPosition: 'auto', clockEnabled: true, durUnit: 'hm',
   workStartMode: 'first', workStart: '09:00', dayBoundary: '00:00', gapMinMinutes: 10, minRecordSec: 30, longTimerHours: 4, sessionIdleHours: 3,
   inboxStaleDays: 3, waitingStaleDays: 7,
   alertEnabled: true, alertIntervalMinutes: 120, osNotify: false, osNotifyAlways: false, idleNotifyMin: 30, runNotifyMin: 30, remindBeforeMin: 15,
@@ -283,7 +283,8 @@ const bpGroupsOf = memberId => (getMember(memberId)?.groups || []).filter(g => g
 /* BP所属の人への直接の割当は、同じ会社の人だけができる（それ以外は会社宛てにする） */
 function canAssignTo(memberId, actorId = me()) { const bp = bpGroupsOf(memberId); return !bp.length || bp.some(g => inGroup(actorId, g)); }
 const isMine = t => !!t.assigneeId && t.assigneeId === me();
-const isMyGroupTask = t => !t.assigneeId && !!t.groupId && myGroups().includes(t.groupId);
+/* groupOk：グループ宛てのままで問題なし（定例会など）。担当者はファシリテーター等として付けてもよく、グループ全員の仕事として扱う */
+const isMyGroupTask = t => (!t.assigneeId || !!t.groupOk) && !!t.groupId && myGroups().includes(t.groupId);
 /* BP会社単位の表示が有効なとき、他社の人の名前は会社名に置き換える */
 const maskBp = memberId => cfg().bpAggregate && !canAssignTo(memberId);
 const assigneeLabel = t => t.assigneeId ? (maskBp(t.assigneeId) ? groupName(bpGroupsOf(t.assigneeId)[0]) : memberName(t.assigneeId)) : t.groupId ? groupName(t.groupId) : '担当なし';

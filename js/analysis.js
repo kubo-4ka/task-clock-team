@@ -182,7 +182,8 @@ function taskAlerts(t) {
     else if (t.state === 'next' && age >= c.staleDays && !(t.start && t.start > today)) add('stale', 'warning', '長期間動きなし', `${age}日 記録も更新もありません`);
   }
   // 計画の抜け
-  if (!t.assigneeId && !t.groupId) add('plan', 'warning', '担当なし', '担当者・グループが決まっていません');
+  if (t.groupOk && t.groupId) { /* グループ宛てで問題なし */ }
+  else if (!t.assigneeId && !t.groupId) add('plan', 'warning', '担当なし', '担当者・グループが決まっていません');
   else if (!t.assigneeId && t.groupId && !t.outside && daysBetween(t.assignedAt || t.createdAt) >= c.groupWaitDays) add('plan', 'warning', 'グループ内で担当未割当', `${groupName(t.groupId)} 宛てのまま ${daysBetween(t.assignedAt || t.createdAt)}日`);
   return out;
 }

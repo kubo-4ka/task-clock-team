@@ -69,7 +69,7 @@
     <div class="stat-row" id="homeStats" data-full></div>
     <div class="home-grid">
       <section class="panel">
-        <div class="panel-head"><h2>今日やること</h2><span class="muted small" id="todayHint"></span></div>
+        <div class="panel-head"><h2>今日やること</h2><span class="muted small help-hint" id="todayHint"></span></div>
         <div id="todayList" class="task-list"></div>
       </section>
       <section class="panel">
@@ -96,7 +96,7 @@
     </form>
     <div class="sticky-bar filter-bar">
       <div class="seg scroll-x" id="stateFilter">
-        <button data-state="today">Today<span></span></button><button data-state="inbox">Inbox<span></span></button><button data-state="next">Next<span></span></button><button data-state="waiting">Waiting<span></span></button><button data-state="calendar">Calendar<span></span></button><button data-state="later">Later<span></span></button><button data-state="all">未完了すべて<span></span></button><button data-state="done">完了<span></span></button>
+        <button data-state="today">Today<span></span></button><button data-state="inbox">Inbox<span></span></button><button data-state="next">Next<span></span></button><button data-state="waiting">Waiting<span></span></button><button data-state="calendar">Calendar<span></span></button><button data-state="later">Later<span></span></button><button data-state="all" title="未完了のタスクすべて">Open<span></span></button><button data-state="done" title="完了したタスク">Done<span></span></button>
       </div>
       <div class="filter-inline">
         <select id="taskScope" aria-label="担当で絞り込み"></select>
@@ -173,6 +173,7 @@
         <label class="field"><span id="dueLbl">期限</span> <span class="row-gap nowrap"><input type="date" name="dueDate"><input type="time" name="dueTime" aria-label="時刻"></span></label>
         <label class="field">担当 <select name="who"></select></label>
       </div>
+      <div class="row-gap wrap" id="groupOkRow"><label class="check" title="定例会などグループ全員の予定。担当者未定を問題として出しません。担当を選ぶとファシリテーター等として表示します"><input type="checkbox" name="groupOk"> グループ宛てで問題なし</label><label class="field inline" id="okGroupField">宛先のグループ <select name="okGroup"></select></label></div>
       <p class="muted small" id="whoHint"></p>
       <details class="dlg-sec" data-sec="work"><summary><b>数量・インプット・アウトプット</b><span class="sec-sum" id="sumWork"></span></summary>
         <fieldset class="box"><legend>数量</legend><p class="muted small">予定の数と単位を入れておくと、▶ の記録を止めるときに「今回こなした数」を入れられます。実績はその累計で、完了するときに確定します。</p><div id="quantRows"></div><div class="row-gap"><button type="button" class="btn ghost small" data-row-add="quants">＋ 数量</button><span id="estSuggest" class="small"></span></div></fieldset>
@@ -187,8 +188,8 @@
           <label class="field">工程・分類 <input name="category" list="categoryNames" placeholder="例: 外部設計"></label>
           <label class="field">大分類 <select name="kind"></select></label>
           <label class="field">想定時間 <input name="estimate" placeholder="30m / 1.5h / 15h"></label>
-          <label class="field">想定日数（勤務日） <input name="estDays" type="number" min="0" step="0.5" placeholder="例: 3"></label>
-          <label class="field">進捗 % <input name="progress" type="number" min="0" max="100" step="5"></label>
+          <label class="field">想定日数（勤務日） <input name="estDays" type="number" min="0" step="any" placeholder="例: 3"></label>
+          <label class="field">進捗 % <input name="progress" type="number" min="0" max="100" step="1"></label>
         </div>
       </details>
       <details class="dlg-sec" data-sec="issue"><summary><b>⛔ 課題・詰まり</b><span class="sec-sum" id="sumIssue"></span></summary>
@@ -229,6 +230,14 @@
   </form>
 </dialog>
 
+<dialog id="csvDialog" class="dlg wide-dlg">
+  <form method="dialog" autocomplete="off">
+    <header><h3>CSVの取り込み（確認）</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
+    <div class="dlg-body" id="csvBody"></div>
+    <footer><span class="spacer"></span><button type="button" class="btn ghost" data-close>やめる</button><button type="button" class="btn primary" id="csvApplyBtn">取り込む</button></footer>
+  </form>
+</dialog>
+<input type="file" id="csvFile" accept=".csv,.txt,.tsv,text/csv" multiple hidden>
 <dialog id="projectDialog" class="dlg">
   <form method="dialog" id="projectForm" autocomplete="off">
     <header><h3>案件</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
@@ -241,7 +250,7 @@
       <p class="muted small">画面にはふだん通称を出します。集計では「案件の表し方」で識別コード・正式名称に切り替えられ、CSVには両方が入ります。入力欄の <code>@</code> は通称でも識別コードでも探せます。</p>
       <div class="grid-3">
         <label class="field">期限 <input type="date" name="due"></label>
-        <label class="field">予算工数（時間） <input type="number" name="budget" min="0" step="1"></label>
+        <label class="field">予算工数（時間） <input type="number" name="budget" min="0" step="any"></label>
         <label class="field">責任者 <select name="leader"></select></label>
       </div>
       <label class="field">既定のタグ <input name="tags" list="tagNames"></label>
@@ -267,8 +276,8 @@
       <fieldset class="box"><legend>経験分野と年数</legend><div id="skillRows"></div><button type="button" class="btn ghost small" data-row-add="skills">＋ 追加</button></fieldset>
       <label class="field">所有資格（読点・改行区切り） <textarea name="certs" rows="2"></textarea></label>
       <div class="grid-3">
-        <label class="field">チームに関わる割合 % <input name="teamPct" type="number" min="0" max="100" step="5" placeholder="100"></label>
-        <label class="field">1日に割り当てできる時間 <input name="cap" type="number" min="0" max="24" step="0.5"></label>
+        <label class="field">チームに関わる割合 % <input name="teamPct" type="number" min="0" max="100" step="1" placeholder="100"></label>
+        <label class="field">1日に割り当てできる時間 <input name="cap" type="number" min="0" max="24" step="any" placeholder="例: 7.25"></label>
         <label class="field">過負荷の閾値 % <input name="overPct" type="number" min="0" max="300"></label>
         <label class="field">タスク不足の閾値 % <input name="underPct" type="number" min="0" max="100"></label>
       </div>
@@ -338,6 +347,7 @@
 <script src="js/team.js"></script>
 <script src="js/report.js"></script>
 <script src="js/settings.js"></script>
+<script src="js/csvio.js"></script>
 <script src="js/notify.js"></script>
 <script src="js/demo.js"></script>
 <script src="js/app.js"></script>

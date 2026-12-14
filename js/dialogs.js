@@ -7,7 +7,7 @@ const dlg = { taskId: null, projectId: null, memberId: null, groupId: null, reco
 const ROW_DEFS = {
   quants: { box: '#quantRows', html: q => { const cum = dlg.taskId && q.id ? qtyCum(getTask(dlg.taskId) || { id: '' }, q) : 0; return `<label class="mini-field"><small>予定の数</small><input data-f="plan" type="number" min="0" step="any" value="${esc(q.plan || '')}" placeholder="例: 300"></label><label class="mini-field"><small>単位</small><input data-f="unit" list="unitNames" value="${esc(q.unit || '')}" placeholder="ステップ・ページ等"></label><label class="mini-field"><small>実績${cum ? `（記録の累計 ${esc(fmtQty(cum))}）` : '（完了時に確定）'}</small><input data-f="done" type="number" min="0" step="any" value="${esc(q.done || '')}" placeholder="${cum ? esc(fmtQty(cum)) : '完了時に入力'}"></label>`; } },
   inputs: { box: '#inputRows', html: q => fileRow(q) }, outputs: { box: '#outputRows', html: q => fileRow(q) },
-  skills: { box: '#skillRows', html: s => `<input data-f="name" list="skillNames" value="${esc(s.name || '')}" placeholder="分野（Java、DB設計 等）" aria-label="分野"><input data-f="years" type="number" min="0" step="0.5" value="${esc(s.years || '')}" placeholder="年数" aria-label="年数" class="w-s">` }
+  skills: { box: '#skillRows', html: s => `<input data-f="name" list="skillNames" value="${esc(s.name || '')}" placeholder="分野（Java、DB設計 等）" aria-label="分野"><input data-f="years" type="number" min="0" step="any" value="${esc(s.years || '')}" placeholder="年数" aria-label="年数" class="w-s">` }
 };
 function fileRow(q) {
   return `<input data-f="name" value="${esc(q.name || '')}" placeholder="名前" aria-label="名前" class="w-m"><input data-f="value" value="${esc(q.value || '')}" placeholder="パス・URL" aria-label="パスまたはURL"><button type="button" class="mini-btn" data-row-open title="URLは開く・パスはコピー">${/^https?:/i.test(q.value || '') ? '開く' : 'コピー'}</button>`;
@@ -39,6 +39,11 @@ function whoFields(v, t = null) {
   return { assigneeId: id, groupId: t?.groupId && inGroup(id, t.groupId) ? t.groupId : bp[0] || '' };
 }
 
+/* 「グループ宛てで問題なし」：宛先はグループ、担当（任意）はファシリテーター等 */
+function whoOk(f, t) {
+  const w = whoFields(f.who.value, t); if (!f.groupOk.checked) return { ...w, groupOk: false };
+  const g = f.okGroup.value || w.groupId; return g ? { assigneeId: w.assigneeId, groupId: g, groupOk: true } : { ...w, groupOk: false };
+}
 /* ================= タスク ================= */
 function openTaskDialog(id = null, defaults = {}) {
   dlg.taskId = id;
@@ -52,6 +57,7 @@ function openTaskDialog(id = null, defaults = {}) {
   f.who.innerHTML = whoOptions(whoOf(t)); f.who.value = whoOf(t);
   f.dueDate.value = dueKey(t); f.dueTime.value = t.due.length > 10 ? t.due.slice(11, 16) : '';
   f.state.value = t.state; f.estimate.value = estText(t.estimateMin); f.estDays.value = t.estDays || ''; f.progress.value = t.progress || '';
+  f.groupOk.checked = !!t.groupOk; f.okGroup.innerHTML = options(allGroups().filter(g => activeOn(g) || g.id === t.groupId).map(g => [g.id, g.name]), t.groupId); f.okGroup.value = t.groupId || (whoOf(t).startsWith('g:') ? whoOf(t).slice(2) : myGroups()[0] || '');
   f.interrupt.checked = !id && !!defaults.interrupt; f.today.checked = isToday(t); f.outside.checked = !!t.outside;
   f.issueKind.innerHTML = '<option value="">なし</option>' + options(ISSUE_KINDS.map(k => [k, k]), t.issue?.kind || ''); f.issueText.value = t.issue?.text || '';
   f.start.value = t.start; f.priority.value = t.priority; f.repeat.value = t.repeat; f.tags.value = t.tags.join(' '); f.review.value = t.review; f.note.value = t.note;
@@ -90,7 +96,7 @@ function taskFormFields() {
   const ik = f.issueKind.value, it = f.issueText.value.trim();
   const issue = !ik && !it ? null : t?.issue && t.issue.kind === (ik || 'その他') && t.issue.text === it ? t.issue : { kind: ik || 'その他', text: it, at: t?.issue?.at || now(), by: t?.issue?.by || me() };
   return {
-    title: f.title.value.trim(), kind: f.kind.value, projectId: f.project.value.trim() ? findOrCreateProject(f.project.value) : '', category: f.category.value.trim(), ...whoFields(f.who.value, t),
+    title: f.title.value.trim(), kind: f.kind.value, projectId: f.project.value.trim() ? findOrCreateProject(f.project.value) : '', category: f.category.value.trim(), ...whoOk(f, t),
     due, state: f.state.value, estimateMin: parseEstimate(f.estimate.value), estDays: Math.max(0, num(f.estDays.value)), progress: Math.min(100, Math.max(0, num(f.progress.value))),
     quants: getRows('quants'), inputs: getRows('inputs'), outputs: getRows('outputs'), issue, start: f.start.value, priority: f.priority.value, repeat: due ? f.repeat.value : '', tags: parseTagText(f.tags.value), review: f.review.value, note: f.note.value, outside: f.outside.checked
   };
@@ -208,7 +214,9 @@ function openProjectDialog(id = null) {
 ACTIONS['edit-project'] = (el, id) => openProjectDialog(id || null);
 function submitProject() {
   const f = $('#projectForm').elements, title = f.title.value.trim(); if (!title) return;
-  const old = getProject(dlg.projectId);
+  const old = getProject(dlg.projectId), code = f.code.value.trim();
+  const others = listEnt('project').filter(p => p.id !== dlg.projectId), dupT = others.find(p => cmpKey(p.title) === cmpKey(title)), dupC = code && others.find(p => p.code && cmpKey(p.code) === cmpKey(code));
+  if (dupT || dupC) { toast(dupC ? `識別コード「${code}」は「${dupC.title}」で使われています` : `案件名（通称）「${title}」は登録済みです`); return; }
   const fields = { title, code: f.code.value.trim(), formal: f.formal.value.trim(), due: f.due.value, budgetMin: Math.round(num(f.budget.value) * 60), leaderId: f.leader.value || (old && maskBp(old.leaderId) ? old.leaderId : ''), tags: parseTagText(f.tags.value), note: f.note.value, archived: f.archived.checked, color: dlg.color };
   if (old) patchEnt('project', old.id, fields); else createEnt('project', fields);
   commit(); closeDlg('projectDialog');
@@ -246,6 +254,8 @@ ACTIONS['edit-member'] = (el, id) => openMemberDialog(id || null);
 function submitMember() {
   const f = $('#memberForm').elements, name = f.name.value.trim(); if (!name) return;
   const old = getMember(dlg.memberId);
+  const dup = listEnt('member').find(m => m.id !== dlg.memberId && cmpKey(m.name) === cmpKey(name));
+  if (dup && !confirm(`同じ名前の「${memberNo(dup)} ${dup.name}」が登録済みです${activeOn(dup) ? '' : '（退場済み）'}。\n同姓の別の人として、もう1人登録しますか？\n（同じ人なら「キャンセル」して、その人を開いて直してください）`)) return;
   const fields = { name, role: f.role.value, groups: $$('#memberGroups input:checked').map(i => i.value), mainWork: f.mainWork.value.trim(), skills: getRows('skills'), certs: f.certs.value.split(/[\n、,]+/).map(s => s.trim()).filter(Boolean), capMin: Math.round(num(f.cap.value) * 60), teamPct: f.teamPct.value === '' ? 100 : Math.min(100, Math.max(0, num(f.teamPct.value, 100))), overPct: num(f.overPct.value), underPct: num(f.underPct.value),
     daysOff: [...(old?.daysOff || []).filter(k => k < addDaysKey(todayKey(), -31)), ...parseDaysOff(f.daysOff.value)], note: f.note.value, from: f.from.value || (old ? spanFrom(old) : todayKey()), to: f.to.value || MAX_DAY, active: true };
   if (old) patchEnt('member', old.id, fields); else createEnt('member', { ...fields, no: nextMemberNo(), createdBy: me() });
@@ -261,6 +271,8 @@ function openGroupDialog(id = null) {
 ACTIONS['edit-group'] = (el, id) => openGroupDialog(id || null);
 function submitGroup() {
   const f = $('#groupForm').elements, name = f.name.value.trim(); if (!name) return;
+  const dupG = allGroups().find(g => g.id !== dlg.groupId && cmpKey(g.name) === cmpKey(name));
+  if (dupG) { toast(`「${dupG.name}」は登録済みです（所属の名前は重ねられません）`); return; }
   const fields = { name, kind: f.kind.value, note: f.note.value, from: f.from.value || (dlg.groupId ? spanFrom(getGroup(dlg.groupId)) : todayKey()), to: f.to.value || MAX_DAY };
   if (dlg.groupId) patchEnt('group', dlg.groupId, fields); else createEnt('group', fields);
   commit(); closeDlg('groupDialog');
@@ -396,7 +408,7 @@ function updateTaskSums() {
   $('#sumWork').textContent = j([qs.map(q => `${t ? fmtQty(num(q.done) || qtyCum(t, q)) + '/' : ''}${fmtQty(num(q.plan))}${q.unit}`).join(' '), ins && `インプット ${ins}`, outs && `アウトプット ${outs}`]);
   $('#sumPlan').textContent = j([f.project.value.trim(), f.category.value.trim(), f.estimate.value.trim() && '想定 ' + f.estimate.value.trim(), num(f.progress.value) ? `進捗 ${num(f.progress.value)}%` : '']);
   $('#sumIssue').textContent = f.issueKind.value || f.issueText.value.trim() ? j([f.issueKind.value, f.issueText.value.trim()]) : 'なし';
-  $('#sumMore').textContent = j([f.today.checked && '今日やる', f.outside.checked && 'チーム外', f.priority.value === 'high' && '優先 高', f.repeat.value && '繰り返し', f.tags.value.trim() && '#' + f.tags.value.trim().split(/\s+/).join(' #'), f.note.value.trim() && 'メモあり']);
+  $('#sumMore').textContent = j([f.today.checked && '今日やる', f.outside.checked && 'チーム外', f.groupOk.checked && 'グループ宛て', f.priority.value === 'high' && '優先 高', f.repeat.value && '繰り返し', f.tags.value.trim() && '#' + f.tags.value.trim().split(/\s+/).join(' #'), f.note.value.trim() && 'メモあり']);
 }
 
 /* ---------- 記録ごとの数量 ---------- */
@@ -418,6 +430,7 @@ async function askRecordQty(rec) {
 
 /* Calendar（日時固定）のときは「期限」を「開始日時」と呼び、繰り返しを上に出す（折り畳みの中に隠さない） */
 function placeCalFields() {
+  $('#okGroupField').hidden = !$('#taskForm').elements.groupOk.checked;
   const cal = $('#taskForm').elements.state.value === 'calendar', rf = $('#repeatField');
   $('#dueLbl').textContent = cal ? '開始日時' : '期限';
   $('#repeatLbl').textContent = cal ? '繰り返し' : '繰り返し（期限から）';

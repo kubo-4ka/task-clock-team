@@ -18,32 +18,46 @@ function renderTeam() {
  * 日次の定例用：人（他社のBPは会社）ごとに「前の勤務日にやったこと」「今日やること」「詰まり」を並べる。
  * ☆（今日やる）は各自のPCごとなので、今日やることは 今日の予定・期限が近いもの・前日の続き から出す */
 function renderStandup() {
-  const today = todayKey(), prev = (() => { let k = addDaysKey(today, -1); for (let i = 0; i < 30 && !isWorkday(k); i++) k = addDaysKey(k, -1); return k; })(), p0 = bizDayStartOfKey(prev), p1 = bizDayStartOfKey(today), soon = addWorkdays(today, 1);
-  const grp = ui.standupGroup || '', units = loadUnits().filter(u => !grp || (u.type === 'member' ? inGroup(u.id, grp) : u.id === grp));
-  const inUnit = (u, mid) => u.type === 'member' ? mid === u.id : inGroup(mid, u.id);
-  const taskIn = (u, t) => u.type === 'member' ? t.assigneeId === u.id : t.groupId === u.id || inGroup(t.assigneeId, u.id);
-  const yAll = recordsInRange(p0, p1 - 1, { includeRunning: false }), yTeam = yAll.filter(r => !isOutsideRec(r));
-  const off = members().filter(m => m.daysOff.includes(today) && !maskBp(m.id)).map(m => m.name);
+  const today = todayKey(), prevWd = k => { k = addDaysKey(k, -1); for (let i = 0; i < 30 && !isWorkday(k); i++) k = addDaysKey(k, -1); return k; };
+  const prev = prevWd(today), soon = addWorkdays(today, 1);
+  const grp = ui.standupGroup || '';
+  /* 兼務：グループで絞ったときも、BP会社のカードはそのグループに入っている人だけで出す */
+  const unitMembers = u => u.type === 'member' ? [u.id] : members().filter(m => m.groups.includes(u.id) && (!grp || m.groups.includes(grp))).map(m => m.id);
+  const units = loadUnits().filter(u => !grp || (u.type === 'member' ? inGroup(u.id, grp) : unitMembers(u).length));
+  const all = recordsInRange(bizDayStartOfKey(addDaysKey(today, -21)), bizDayStartOfKey(today) - 1, { includeRunning: false });
+  const off = members().filter(m => m.daysOff.includes(today) && !maskBp(m.id) && (!grp || inGroup(m.id, grp))).map(m => m.name);
   const li = (t, extra = '') => `<li><button class="link" data-act="edit-task" data-id="${esc(t.id)}">${esc(taskTitle(t))}</button>${extra}</li>`;
   const cards = units.map(u => {
-    const ys = yTeam.filter(r => inUnit(u, r.memberId)), outSec = yAll.filter(r => inUnit(u, r.memberId) && isOutsideRec(r)).reduce((a, r) => a + r.durationSec, 0);
+    const ids = new Set(unitMembers(u)), mine = all.filter(r => ids.has(r.memberId));
+    /* 前回＝その人が最後に記録した勤務日（兼務先の日・休みの日はとばす）。記録がなければチームの前の勤務日 */
+    const lastTeam = mine.filter(r => !isOutsideRec(r)).reduce((a, r) => Math.max(a, r.startedAt), 0);
+    const pk = lastTeam ? bizDayKey(lastTeam) : prev, p0 = bizDayStartOfKey(pk), p1 = bizDayStartOfKey(addDaysKey(pk, 1));
+    const day = mine.filter(r => r.startedAt >= p0 && r.startedAt < p1), ys = day.filter(r => !isOutsideRec(r));
+    const teamSec = ys.reduce((a, r) => a + r.durationSec, 0), outSec = day.filter(isOutsideRec).reduce((a, r) => a + r.durationSec, 0);
     const by = new Map(); for (const r of ys) { const k = r.taskId || levelsOf(r).filter(Boolean).join(' › '); by.set(k, (by.get(k) || 0) + r.durationSec); }
-    const tops = [...by].sort((a, b) => b[1] - a[1]).slice(0, 5), total = ys.reduce((a, r) => a + r.durationSec, 0);
-    const doneY = tasks().filter(t => t.doneAt >= p0 && t.doneAt < p1 && taskIn(u, t) && !t.outside);
-    const open = openTasks().filter(t => taskIn(u, t) && !t.outside), yIds = new Set(ys.map(r => r.taskId));
+    const tops = [...by].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const taskIn = t => u.type === 'member' ? t.assigneeId === u.id || (t.groupOk && inGroup(u.id, t.groupId)) : t.groupId === u.id || ids.has(t.assigneeId);
+    const doneY = tasks().filter(t => t.doneAt >= p0 && t.doneAt < p1 && taskIn(t) && !t.outside);
+    const open = openTasks().filter(t => taskIn(t) && !t.outside), yIds = new Set(ys.map(r => r.taskId));
     const plan = open.filter(t => t.state !== 'later' && (t.state === 'calendar' ? dueKey(t) === today : (t.due && dueKey(t) <= soon) || yIds.has(t.id))).sort(taskSort).slice(0, 6);
     const stuck = open.filter(t => t.issue || t.state === 'waiting');
-    const lv = u.type === 'member' ? (u.id === me() ? (store.timer.running ? { label: timerName(), startedAt: store.timer.startedAt } : null) : [...store.live.values()].find(l => l.memberId === u.id && l.timer)?.timer) : null;
-    const isOff = u.type === 'member' && getMember(u.id)?.daysOff.includes(today);
+    /* 今日のチーム外の予定（兼務先の会議など）。中身を見せてよい人以外には時刻だけ */
+    const outToday = openTasks().filter(t => t.outside && t.state === 'calendar' && dueKey(t) === today && (ids.has(t.assigneeId) || (!t.assigneeId && t.groupId && [...ids].some(id => inGroup(id, t.groupId)))));
+    const m = u.type === 'member' ? getMember(u.id) : null, pct = m ? teamPctOf(m) : 100;
+    const lv = m ? (m.id === me() ? (store.timer.running ? { label: timerName(), startedAt: store.timer.startedAt } : null) : [...store.live.values()].find(l => l.memberId === m.id && l.timer)?.timer) : null;
+    const held = openTasks().filter(t => (u.type === 'member' ? t.assigneeId === u.id : t.groupId === u.id || ids.has(t.assigneeId)) && !t.outside && t.state !== 'calendar' && !t.groupOk);
+    const heldMin = held.reduce((a, t) => a + remainMin(t), 0);
+    const isOff = m?.daysOff.includes(today), share = teamSec + outSec ? Math.round(teamSec * 100 / (teamSec + outSec)) : 0;
     return `<article class="panel standup-card ${isOff ? 'archived' : ''}"><div class="panel-head"><h3>${esc(u.name)}</h3><span class="muted small">${esc(u.sub || '')}</span></div>
-      <div class="task-meta">${isOff ? '<span class="chip danger">本日休暇</span>' : ''}${u.load ? `<span class="chip ${u.load.short || u.load.pct > u.load.overPct ? 'danger' : u.load.pct < u.load.underPct ? 'warn' : ''}">負荷 ${u.load.pct}%</span>` : ''}${lv ? `<span class="chip ok"><span class="live-dot"></span>計測中：${esc(lv.label || '作業中')}</span>` : ''}</div>
-      <h4>前回（${fmtDay(prev)}）<span class="muted small">${total ? fmtDur(total) : '記録なし'}${outSec ? `・ほかにチーム外 ${fmtDur(outSec)}` : ''}</span></h4>
+      <div class="task-meta">${isOff ? '<span class="chip danger">本日休暇</span>' : ''}${held.length ? `<span class="chip" title="担当している未完了のタスク（予定・定例を除く）">持ちタスク ${held.length}件${heldMin ? `・残り ${fmtMin(heldMin)}` : ''}</span>` : '<span class="chip warn" title="予定・定例以外に担当している未完了のタスクがありません">持ちタスクなし</span>'}${pct < 100 ? `<span class="chip outside" title="チームに関わる割合">兼務 チーム${pct}%</span>` : ''}${u.load ? `<span class="chip ${u.load.status === 'over' || u.load.status === 'short' ? 'danger' : u.load.status === 'under' ? 'warn' : ''}">負荷 ${u.load.pct}%</span>` : ''}${lv ? `<span class="chip ok"><span class="live-dot"></span>計測中：${esc(lv.label || '作業中')}</span>` : ''}</div>
+      <h4>前回（${fmtDay(pk)}）<span class="muted small">${teamSec ? `チーム ${fmtDur(teamSec)}` : '記録なし'}${outSec ? `／チーム外 ${fmtDur(outSec)}（チーム ${share}%）` : ''}</span></h4>
       <ul class="su-list">${tops.map(([k, sec]) => { const t = getTask(k); return t ? li(t, ` <span class="muted small">${fmtDur(sec)}</span>`) : `<li>${esc(k)} <span class="muted small">${fmtDur(sec)}</span></li>`; }).join('')}${doneY.map(t => li(t, ' <span class="chip ok">✓ 完了</span>')).join('')}</ul>
-      <h4>今日</h4><ul class="su-list">${plan.length ? plan.map(t => li(t, ` <span class="muted small">${t.state === 'calendar' ? '📅 ' + esc(fmtDue(t.due)) : t.due ? '期限 ' + esc(fmtDue(t.due)) : '前日の続き'}${t.progress ? `・${num(t.progress)}%` : ''}</span>`)).join('') : '<li class="muted">期限が近いもの・予定はありません</li>'}</ul>
+      <h4>今日</h4><ul class="su-list">${plan.length ? plan.map(t => li(t, ` <span class="muted small">${t.state === 'calendar' ? '📅 ' + esc(fmtDue(t.due)) : t.due ? '期限 ' + esc(fmtDue(t.due)) : '前回の続き'}${t.progress ? `・${num(t.progress)}%` : ''}</span>`)).join('') : '<li class="muted">期限が近いもの・予定はありません</li>'}
+      ${outToday.map(t => `<li class="muted">🔒 ${esc(fmtDue(t.due).replace(/^.*?(\d+:\d+)$/, '$1'))} ${esc(outsideHidden(t) ? OUTSIDE_LABEL : t.title)}（チーム外）</li>`).join('')}</ul>
       ${stuck.length ? `<h4 class="danger-text">⛔ 詰まり・回答待ち</h4><ul class="su-list">${stuck.map(t => li(t, ` <span class="muted small">${esc(t.issue ? `${t.issue.kind}：${t.issue.text}` : 'Waiting（回答待ち）')}</span>`)).join('')}</ul>` : ''}</article>`;
   });
   const gs = groups().filter(g => members().some(m => m.groups.includes(g.id)));
-  setHtml($('#teamBody'), `<div class="toolbar"><label>グループ <select data-act-change="standup-group"><option value="">全員</option>${options(gs.map(g => [g.id, g.name]), grp)}</select></label><span class="muted small">前回＝${fmtDayFull(prev)}。今日やることは、今日の予定・期限が ${fmtDay(soon)} までのもの・前回の続きです（☆は各自のPCごとのため使いません）。</span></div>
+  setHtml($('#teamBody'), `<div class="toolbar"><label>グループ <select data-act-change="standup-group"><option value="">全員</option>${options(gs.map(g => [g.id, g.name]), grp)}</select></label><span class="muted small">前回＝その人が最後にチームの記録をつけた勤務日（兼務先の日はとばします）。今日やることは、今日の予定・期限が ${fmtDay(soon)} までのもの・前回の続きです。</span></div>
     ${off.length ? `<p class="small">本日休暇：${esc(off.join('、'))}</p>` : ''}<div class="project-grid standup-grid">${cards.join('') || '<div class="empty">メンバーがいません</div>'}</div>`);
   const sel = $('#teamBody [data-act-change="standup-group"]'); if (sel) sel.onchange = () => { ui.standupGroup = sel.value; renderTeam(); };
 }
@@ -146,13 +160,34 @@ ACTIONS['issue-cat'] = (el, id) => { ui.issueCat = id; renderTeam(); };
 ACTIONS['show-snoozed'] = () => { ui.showSnoozed = !ui.showSnoozed; renderTeam(); };
 
 /* ================= メンバー ================= */
+/* 会社（自社が先、BP各社は登録順）→ 役割（マネージャ→リーダー→サブリーダー→BP責任者→メンバー）→ 番号 */
+const ROLE_ORDER = { manager: 0, leader: 1, subleader: 2, bplead: 3, member: 4 };
+const companyOf = m => bpGroupsOf(m.id)[0] || '';
 function renderMembers() {
-  const past = m => spanTo(m) < todayKey(), all = listEnt('member').filter(m => ui.showPast || !past(m)).sort((a, b) => past(a) - past(b) || a.no - b.no), nPast = listEnt('member').filter(past).length + allGroups().filter(past).length;
-  setHtml($('#teamBody'), `<div class="toolbar"><button class="btn primary" data-act="edit-member" data-id="">＋ メンバー</button><button class="btn ghost" data-act="edit-group" data-id="">＋ グループ・会社</button>${nPast ? `<label class="check"><input type="checkbox" data-act="toggle-past" ${ui.showPast ? 'checked' : ''}> 退場・解散した分も表示（${nPast}）</label>` : ''}</div>
-    <div class="group-chips">${allGroups().filter(g => ui.showPast || !past(g)).map(g => `<button class="chip chip-btn ${g.kind === 'bp' ? 'warn' : ''} ${past(g) ? 'past' : ''}" data-act="edit-group" data-id="${esc(g.id)}">${GROUP_LABELS[g.kind] || ''}：${esc(g.name)}（${members().filter(m => m.groups.includes(g.id)).length}名）${spanLabel(g) ? ` ${esc(spanLabel(g))}` : ''}</button>`).join('')}</div>
-    <div class="project-grid">${all.map(m => `<article class="panel member-card ${activeOn(m) ? '' : 'archived'}" data-act="edit-member" data-id="${esc(m.id)}" tabindex="0" role="button"><div class="panel-head"><h3>${esc(m.name)} ${m.id === me() ? '<span class="chip ok">自分</span>' : ''}</h3><span class="muted small">${memberNo(m)}・${ROLE_LABELS[m.role] || ''}</span></div>
+  const past = m => spanTo(m) < todayKey(), nPast = listEnt('member').filter(past).length + allGroups().filter(past).length;
+  const grp = ui.memberGroup || '', mode = store.settings.memberSort || 'company';
+  const gOrder = new Map(allGroups().map((g, i) => [g.id, i]));
+  const all = listEnt('member').filter(m => (ui.showPast || !past(m)) && (!grp || m.groups.includes(grp)))
+    .sort((a, b) => past(a) - past(b) || (mode === 'company' ? (companyOf(a) ? 1 + gOrder.get(companyOf(a)) : 0) - (companyOf(b) ? 1 + gOrder.get(companyOf(b)) : 0) || (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9) : 0) || a.no - b.no);
+  const own = allGroups().filter(g => g.kind === 'dept').map(g => g.name).join('・');
+  const sections = [];
+  for (const m of all) {
+    const key = past(m) ? 'past' : mode === 'company' ? companyOf(m) || 'own' : 'all';
+    if (sections.at(-1)?.key !== key) sections.push({ key, title: key === 'past' ? '退場した人' : key === 'own' ? `自社${own ? `（${own}）` : ''}` : key === 'all' ? '' : `BP：${groupName(key)}`, list: [] });
+    sections.at(-1).list.push(m);
+  }
+  const card = m => `<article class="panel member-card ${activeOn(m) ? '' : 'archived'}" data-act="edit-member" data-id="${esc(m.id)}" tabindex="0" role="button"><div class="panel-head"><h3>${esc(m.name)} ${m.id === me() ? '<span class="chip ok">自分</span>' : ''}</h3><span class="muted small">${memberNo(m)}・${ROLE_LABELS[m.role] || ''}</span></div>
       <div class="task-meta">${m.groups.map(getGroup).filter(Boolean).map(g => `<span class="chip ${g.kind === 'bp' ? 'warn' : ''}">${esc(g.name)}</span>`).join('')}${teamPctOf(m) < 100 ? `<span class="chip outside">兼務・チーム ${teamPctOf(m)}%</span>` : ''}${m.daysOff.includes(todayKey()) ? '<span class="chip danger">本日休暇</span>' : ''}${spanLabel(m) ? `<span class="chip">${past(m) ? '退場 ' : spanFrom(m) > todayKey() ? '参画 ' : '退場予定 '}${esc(spanLabel(m))}</span>` : ''}</div>
-      <dl class="kv">${m.mainWork ? `<dt>メイン担当</dt><dd>${esc(m.mainWork)}</dd>` : ''}${m.skills.length ? `<dt>経験</dt><dd>${m.skills.map(s => `${esc(s.name)}${num(s.years) ? ` ${num(s.years)}年` : ''}`).join('、')}</dd>` : ''}${m.certs.length ? `<dt>資格</dt><dd>${esc(m.certs.join('、'))}</dd>` : ''}</dl></article>`).join('')}</div>`);
+      <dl class="kv">${m.mainWork ? `<dt>メイン担当</dt><dd>${esc(m.mainWork)}</dd>` : ''}${m.skills.length ? `<dt>経験</dt><dd>${m.skills.map(s => `${esc(s.name)}${num(s.years) ? ` ${num(s.years)}年` : ''}`).join('、')}</dd>` : ''}${m.certs.length ? `<dt>資格</dt><dd>${esc(m.certs.join('、'))}</dd>` : ''}</dl></article>`;
+  const gs = allGroups().filter(g => ui.showPast || !past(g));
+  setHtml($('#teamBody'), `<div class="toolbar"><button class="btn primary" data-act="edit-member" data-id="">＋ メンバー</button><button class="btn ghost" data-act="edit-group" data-id="">＋ グループ・会社</button>
+    <label>所属 <select data-member-filter><option value="">全員</option>${options(gs.map(g => [g.id, g.name]), grp)}</select></label>
+    <label>並び <select data-member-sort>${options([['company', '会社・役割ごと'], ['no', '番号順']], mode)}</select></label>
+    ${nPast ? `<label class="check"><input type="checkbox" data-act="toggle-past" ${ui.showPast ? 'checked' : ''}> 退場・解散した分も表示（${nPast}）</label>` : ''}</div>
+    <div class="group-chips">${allGroups().filter(g => ui.showPast || !past(g)).map(g => `<button class="chip chip-btn ${g.kind === 'bp' ? 'warn' : ''} ${past(g) ? 'past' : ''}" data-act="edit-group" data-id="${esc(g.id)}">${GROUP_LABELS[g.kind] || ''}：${esc(g.name)}（${members().filter(m => m.groups.includes(g.id)).length}名）${spanLabel(g) ? ` ${esc(spanLabel(g))}` : ''}</button>`).join('')}</div>
+    ${all.length ? sections.map(sec => `${sec.title ? `<h3 class="member-sec">${esc(sec.title)} <span class="muted small">${sec.list.length}名</span></h3>` : ''}<div class="project-grid">${sec.list.map(card).join('')}</div>`).join('') : '<div class="empty">この所属のメンバーはいません</div>'}`);
+  const fs = $('#teamBody [data-member-filter]'); if (fs) fs.onchange = () => { ui.memberGroup = fs.value; renderTeam(); };
+  const ss = $('#teamBody [data-member-sort]'); if (ss) ss.onchange = () => { store.settings.memberSort = ss.value; saveSettings(); renderTeam(); };
 }
 
 /* ================= 競合 ================= */
