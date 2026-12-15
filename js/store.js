@@ -363,15 +363,22 @@ function updateTask(id, fields, reason = '') {
   let spawnedId = '';
   if (f.doneAt && !t.doneAt) { f.issue = null; f.progress = 100; spawnedId = spawnNext(t); }
   if (f.doneAt === 0 && t.doneAt && t.progress === 100) f.progress = 0;
+  if (f.doneAt === 0 && t.doneAt) dropUntouchedSpawn(t); // 未完了に戻したら、作った次回も（まだ手を付けていなければ）消す
   patchEnt('task', id, f);
   return { task: t, spawnedId };
+}
+const nextOccId = (t, due) => (t.id.split('-')[0] + '-' + due.replace(/\D/g, '')).slice(0, 64);
+function dropUntouchedSpawn(t) {
+  const due = t.repeat && t.due && nextOccurrence(t.due, t.repeat); if (!due) return;
+  const s = store.ents.task.get(nextOccId(t, due));
+  if (s && !s.del && !s.doneAt && !taskActualSec(s.id)) removeEnt('task', s.id);
 }
 function spawnNext(t) {
   if (!t.repeat || !t.due) return '';
   const due = nextOccurrence(t.due, t.repeat); if (!due) return '';
   const { id, m, del, doneAt, progress, issue, held, dueLog, createdAt, assignedAt, start, ...rest } = t;
   // 両方のPCで同時に完了しても次回が二重にならないよう、IDを元タスク＋日付から決める
-  const nid = (t.id.split('-')[0] + '-' + due.replace(/\D/g, '')).slice(0, 64);
+  const nid = nextOccId(t, due);
   const old = store.ents.task.get(nid);
   if (old) { if (old.del) restoreEnt('task', nid); return nid; }
   return createEnt('task', { ...rest, due, quants: t.quants.map(q => ({ ...q, done: 0 })), inputs: structuredClone(t.inputs), outputs: [] }, nid).id;

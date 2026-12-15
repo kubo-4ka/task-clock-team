@@ -194,8 +194,12 @@ function csvRowsOf(type) {
   return [head, ...tasks().filter(t => !outsideHidden(t)).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja') || (a.start || a.due || '9').localeCompare(b.start || b.due || '9')).map(t => [t.id, getProject(t.projectId)?.code || projectTitle(t.projectId), t.title, t.kind, t.category, t.assigneeId || t.groupId ? (t.assigneeId ? assigneeLabel(t) : groupName(t.groupId)) : '', t.doneAt ? '完了' : STATE_LABELS[t.state], PRIORITY_LABELS[t.priority], t.start, t.due, hoursOut(t.estimateMin), t.progress || '', t.repeat ? REPEAT_LABELS[t.repeat] || '' : '', t.outside ? '○' : '', t.groupOk ? '○' : '', t.tags.join(' '), t.note])];
 }
 /* ひな形：見出しと記入例 */
+/* 列の区分：埋めてほしい列と、アプリが入れる列（ひな形の見出しに付ける。括弧の中は取り込みで無視される） */
+const CSV_REQ = { group: { name: '必須' }, member: { name: '必須' }, project: { title: '通称か識別コードのどちらかは必須', code: '通称か識別コードのどちらかは必須' }, task: { title: '必須' } };
+const CSV_AUTO = { group: ['id'], member: ['id', 'no'], project: ['id'], task: ['id'] };
+const csvMark = (type, key) => CSV_REQ[type][key] || (CSV_AUTO[type].includes(key) ? '空欄でよい・アプリが付ける' : '');
 function csvTemplate(type) {
-  const head = CSV_COLS[type].filter(c => !(type === 'task' && c[0] === 'estDays')).map(c => c[1]);
+  const head = CSV_COLS[type].filter(c => !(type === 'task' && c[0] === 'estDays')).map(c => c[1] + (csvMark(type, c[0]) ? `（${csvMark(type, c[0])}）` : ''));
   const ex = {
     group: [['', '伊勢チーム', 'チーム', '2026-04-01', '', ''], ['', '天龍ソフト', 'BP会社', '', '', '協力会社']],
     member: [['', '', '高雄', 'マネージャ', '伊勢チーム', '全体管理', 'Java:10;DB設計:5', '情報処理安全確保支援士', '7.5', '70', '2026-04-01', '', ''], ['', '', '青葉', 'メンバー', '天龍ソフト;伊勢チーム', '販売管理 設計', '', '', '', '100', '', '', '']],
