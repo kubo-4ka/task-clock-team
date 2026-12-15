@@ -25,7 +25,7 @@ async function osNotify(title, body, tag) {
   const s = store.settings;
   if (!s.osNotify || !('Notification' in window) || Notification.permission !== 'granted') return;
   if (!(document.hidden || !document.hasFocus() || s.osNotifyAlways)) return;
-  const opt = { body, tag, icon: 'icons/icon-192.png', renotify: true };
+  const opt = { body, tag, icon: 'icons/icon-team-192.png', renotify: true };
   try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.showNotification(title, opt); else new Notification(title, opt); } catch { /* 出せなくても動作に支障なし */ }
 }
 function notifyUser(title, body, { tag = 'tct', action = null } = {}) { toast(`${title}${body ? ' — ' + body : ''}`, action, 9000); osNotify(title, body, tag); }
