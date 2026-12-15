@@ -92,7 +92,8 @@ function updateTaskHints() {
 }
 function taskFormFields() {
   const f = $('#taskForm').elements, t = dlg.taskId ? getTask(dlg.taskId) : null;
-  const due = f.dueDate.value ? f.dueDate.value + (f.dueTime.value ? 'T' + f.dueTime.value : '') : '';
+  const date = f.dueDate.value || (f.repeat.value ? todayKey() : ''); // 繰り返しだけ選んで日付が空なら今日から
+  const due = date ? date + (f.dueTime.value ? 'T' + f.dueTime.value : '') : '';
   const ik = f.issueKind.value, it = f.issueText.value.trim();
   const issue = !ik && !it ? null : t?.issue && t.issue.kind === (ik || 'その他') && t.issue.text === it ? t.issue : { kind: ik || 'その他', text: it, at: t?.issue?.at || now(), by: t?.issue?.by || me() };
   return {
@@ -359,7 +360,11 @@ function bindDialogs() {
     if (open) { const v = $('[data-f="value"]', open.closest('.edit-row')).value.trim(); if (/^https?:\/\//i.test(v)) window.open(v, '_blank', 'noopener'); else if (v) copyText(v); }
     if (est) { $('#taskForm').elements.estimate.value = estText(+est.dataset.est); }
   });
-  $('#taskForm').addEventListener('change', () => { updateTaskHints(); updateTaskSums(); placeCalFields(); });
+  $('#taskForm').addEventListener('change', e => {
+    const f = $('#taskForm').elements; // 繰り返しは日付が無いと保存できないので、空なら今日を入れる
+    if (e.target === f.repeat && f.repeat.value && !f.dueDate.value) { f.dueDate.value = todayKey(); toast(`繰り返しには${f.state.value === 'calendar' ? '開始日' : '期限'}が要るので、今日を入れました`); }
+    updateTaskHints(); updateTaskSums(); placeCalFields();
+  });
 
   $('#taskDeleteBtn').onclick = () => { const t = getTask(dlg.taskId); if (t && confirm(`「${t.title}」を削除しますか？（実績の時間は残ります）`)) { removeEnt('task', t.id); if (store.timer.taskId === t.id) { store.timer.levels = levelsForTask(t); store.timer.taskId = ''; saveTimer(); } commit(); closeDlg('taskDialog'); undoDelete('task', t.id, t.title); } };
   // 調停

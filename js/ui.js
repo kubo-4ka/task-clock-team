@@ -294,6 +294,8 @@ function renderHome() {
   const actSec = recs.reduce((a, r) => a + r.durationSec, 0);
   const ws = workSession(recs), gaps = sessionGaps(ws), gapSec = gaps.reduce((a, [s, e]) => a + (e - s) / 1000, 0);
   const mine = openTasks().filter(t => isMine(t)), grp = openTasks().filter(t => isMyGroupTask(t) && !isMine(t));
+  // グループ宛て：担当が決まっていないもの（お見合いはすぐ解消したいので日付に関係なく出す）と、問題なしの定例などは今日の分だけ
+  const grpOpen = grp.filter(t => !t.assigneeId && !t.groupOk), grpToday = grp.filter(t => !grpOpen.includes(t) && dueKey(t) === key);
   const today = mine.filter(isToday), doneToday = tasks().filter(t => t.doneAt >= t0 && isMine(t));
   const alerts = myAlerts().filter(a => a.sev !== 'info' && !isSnoozed(a));
   const base = baseSecOf(key), hol = holidayName(key), l = memberLoad(me()), ot = monthOvertime(me());
@@ -314,7 +316,8 @@ function renderHome() {
   th.title = rem ? `ここに並んだタスクの、残りの想定時間の合計です（今日1日分の量ではありません）。\nタスクごとに 想定時間×(100%−進捗%)、進捗が無ければ 想定時間−実績 で出します。\n${list.filter(t => remainMin(t)).map(t => `・${taskTitle(t)}：${fmtMin(remainMin(t))}`).join('\n')}` : '';
   $('#todayList').innerHTML = (carry.length ? `<div class="empty">前日までの Today に未完了が ${carry.length}件 <button class="btn small primary" data-act="carry">今日に引き継ぐ</button> <button class="btn small ghost" data-act="carry-clear">外す</button></div>` : '')
     + (list.length ? list.map(t => taskCard(t)).join('') : '<div class="empty">Next などの ☆ で今日やることを選びます</div>')
-    + (grp.length ? `<h3 class="sub-h">所属グループ宛て${grp.some(t => t.groupOk) ? (grp.some(t => !t.groupOk) ? '（担当未定のもの・定例など）' : '（定例など）') : '（担当が決まっていません）'}</h3>${grp.sort(taskSort).slice(0, 5).map(t => taskCard(t)).join('')}` : '')
+    + (grpOpen.length ? `<h3 class="sub-h">所属グループ宛て（担当が決まっていません）</h3>${grpOpen.sort(taskSort).slice(0, 5).map(t => taskCard(t)).join('')}${grpOpen.length > 5 ? `<p class="muted small">ほか ${grpOpen.length - 5}件</p>` : ''}` : '')
+    + (grpToday.length ? `<h3 class="sub-h">今日の定例など（所属グループ宛て）</h3>${grpToday.sort(taskSort).map(t => taskCard(t)).join('')}` : '')
     + (doneToday.length ? `<details><summary>今日完了 ${doneToday.length}件</summary><div class="task-list">${doneToday.map(t => taskCard(t)).join('')}</div></details>` : '');
   $('#alertList').innerHTML = alerts.length ? alerts.slice(0, 10).map(a => alertRow(a)).join('') + (alerts.length > 10 ? `<p class="muted small">ほか ${alerts.length - 10}件</p>` : '') : '<div class="empty">問題はありません 👍</div>';
   renderTimeline(recs, gaps, ws);
@@ -422,8 +425,26 @@ function renderRecords() {
   for (const r of recs) { const dk = bizDayKey(r.startedAt), mk = dk.slice(0, 7); if (!months.has(mk)) months.set(mk, new Map()); const days = months.get(mk); if (!days.has(dk)) days.set(dk, []); days.get(dk).push(r); }
   const sum = l => fmtDur(l.reduce((a, r) => a + r.durationSec, 0)), isOpen = k => ui.openGroups.has(k);
   $('#recordList').innerHTML = [...months].map(([mk, days]) => `<details class="rec-month" data-group="m:${mk}" ${isOpen('m:' + mk) ? 'open' : ''}><summary><strong>${mk.slice(0, 4)}年${+mk.slice(5)}月</strong><span class="muted small">${days.size}日・${sum([...days.values()].flat())}</span></summary>
-    ${!isOpen('m:' + mk) ? '' : [...days].map(([dk, list]) => { const hol = holidayName(dk), un = list.filter(r => !getTask(r.taskId)).length; return `<details class="rec-day" data-group="d:${dk}" ${isOpen('d:' + dk) ? 'open' : ''}><summary><strong class="${hol ? 'holiday' : ''}">${fmtDayFull(dk)}</strong><span class="muted small">${list.length}件・${sum(list)}${un ? `・<span class="warn-text">未割当${un}</span>` : ''}</span></summary>${isOpen('d:' + dk) ? list.map(r => recordRow(r, other ? (proxy ? 'proxy' : 'ro') : 'own')).join('') : ''}</details>`; }).join('')}</details>`).join('');
+    ${!isOpen('m:' + mk) ? '' : [...days].map(([dk, list]) => { const hol = holidayName(dk), un = list.filter(r => !getTask(r.taskId)).length; return `<details class="rec-day" data-group="d:${dk}" ${isOpen('d:' + dk) ? 'open' : ''}><summary><strong class="${hol ? 'holiday' : ''}">${fmtDayFull(dk)}</strong><span class="muted small">${list.length}件・${sum(list)}${un ? `・<span class="warn-text">未割当${un}</span>` : ''}</span></summary>${isOpen('d:' + dk) ? taskTotalsHtml(list) + list.map(r => recordRow(r, other ? (proxy ? 'proxy' : 'ro') : 'own')).join('') : ''}</details>`; }).join('')}</details>`).join('');
   if (other) $('#recordList').insertAdjacentHTML('afterbegin', `<p class="muted small">${esc(memberName(who))}さんの記録です（${proxy ? '代理で入力・修正できます。誰が代理したかは記録と履歴に残ります' : '見るだけ。直すのは本人です'}）</p>`);
+}
+/* その日のタスク別合計（同じタスクを何回かに分けて作業した時に、合計と回数・こなした数がひと目で分かるように） */
+function taskTotalsHtml(list) {
+  const m = new Map();
+  for (const r of list) {
+    const t = getTask(r.taskId), lv = levelsOf(r).filter(Boolean), k = t ? 't:' + t.id : 'l:' + lv.join(' › ');
+    if (!m.has(k)) m.set(k, { t, lv, color: recColor(r), sec: 0, n: 0, qty: {} });
+    const g = m.get(k); g.sec += r.durationSec; g.n++;
+    for (const [q, v] of Object.entries(r.qty || {})) g.qty[q] = (g.qty[q] || 0) + v;
+  }
+  const rows = [...m.values()].sort((a, b) => b.sec - a.sec);
+  if (rows.length < 2 && !rows.some(g => g.n > 1)) return '';
+  const qtyText = g => g.t && !outsideHidden(g.t) ? (g.t.quants || []).filter(q => q.unit && g.qty[q.id]).map(q => fmtQty(g.qty[q.id]) + q.unit).join(' ') : '';
+  return `<div class="rec-sum"><div class="rec-sum-h muted small">タスク別の合計</div>${rows.map(g => `<div class="rec-sum-row" style="--pc:${g.color}">
+      <span class="rec-sum-name">${g.t ? `${esc(taskTitle(g.t))}${!outsideHidden(g.t) && g.lv[0] ? ` <small class="muted">${esc(g.lv[0])}</small>` : ''}` : `${esc(g.lv.join(' › ')) || '（未設定）'} <span class="chip warn">未割当</span>`}</span>
+      <span class="muted small">${[qtyText(g), g.n > 1 ? `${g.n}回` : ''].filter(Boolean).join('・')}</span>
+      <span class="rec-sum-dur">${fmtDur(g.sec)}</span>
+    </div>`).join('')}</div>`;
 }
 function recordRow(r, mode = 'own') {
   const t = getTask(r.taskId), lv = levelsOf(r).filter(Boolean), id = esc(r.id), readOnly = mode === 'ro', proxy = mode === 'proxy';

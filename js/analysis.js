@@ -13,6 +13,7 @@ function remainMin(t) {
 const dueKey = t => t.due ? t.due.slice(0, 10) : '';
 function isOverdue(t) {
   if (t.doneAt || !t.due) return false;
+  if (t.state === 'calendar') return dueKey(t) < todayKey(); // 予定は開始日時なので、その日のうちは超過にしない（翌日以降は完了忘れ）
   return t.due.length > 10 ? parseLocalDateTime(t.due) < now() : t.due < todayKey();
 }
 /* from～to の勤務日数（両端を含む） */
@@ -161,7 +162,8 @@ function taskAlerts(t) {
     else if (!t.review && daysBetween(last) >= s.waitingStaleDays) add('block', 'warning', '回答待ち長期化', `${daysBetween(last)}日動きなし・確認日なし`);
   }
   // 遅延
-  if (isOverdue(t)) {
+  if (isOverdue(t) && t.state === 'calendar') add('stale', 'warning', '完了忘れ', `予定 ${fmtDue(t.due)} のまま完了になっていません（終わっていれば ✓、まだなら日時を変更）`);
+  else if (isOverdue(t)) {
     const n = daysBetween(parseLocalDateTime(t.due));
     add('delay', 'critical', '期限超過', `期限 ${fmtDue(t.due)}${n ? `・${n}日超過` : ''}${rem ? `・残り ${fmtMin(rem)}` : ''}`);
   } else if (t.due && !held) {

@@ -57,6 +57,7 @@ function renderSettings() {
     panel('表示モード', `<p class="muted small">この端末だけの設定です。ふだんはシンプルのままで大丈夫です。</p><div class="view-mode">
       ${modeOpt('simple', 'シンプル', 'ホーム・タスク・設定だけ。毎日の ▶ と ■、インプット・成果物・数量の入力に集中します')}
       ${modeOpt('full', '多機能', 'チームの俯瞰・負荷・案件・記録・集計も表示。リーダーや定例ミーティング向け')}</div>`),
+    `<p class="muted small app-version">Task Clock Team ${APP_VERSION}</p>`,
     panel('危険な操作', `<p class="muted small">このPCのデータを消して、最初からやり直します。共有フォルダの内容は消えません（つなぎ直せば戻ります）。<b>まだ同期していない変更は失われます。</b></p><button class="btn danger" data-act="wipe">このPCのデータを消去…</button>`, 'danger-zone')
   ].join(''));
 }
