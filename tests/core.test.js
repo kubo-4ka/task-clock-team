@@ -138,6 +138,26 @@ test('繰り返しは同時に完了しても次回が1件、期日変更は履�
   assert.equal(ds[0].run('openTasks().length'), 1); assert.deepEqual(C(ds[0]), []);
   edit(ds[0], { due: '2026-12-30' }); assert.equal(T(ds[0]).dueLog.length, 1);
 });
+test('コピー：中身は引き継ぎ、日付・進捗・実績の数・アウトプットは引き継がない', () => {
+  const d = solo(), id = add(d, { title: 'a', state: 'later', due: '2026-12-18', repeat: 'weekly', progress: 50, estimateMin: 90, category: 'UT', quants: [{ id: 'q', plan: 10, unit: '件', done: 4 }], outputs: [{ name: 'x' }] });
+  const c = d.j(`copyFields(getTask('${id}'))`);
+  assert.equal(c.state, 'next'); assert.equal(c.estimateMin, 90); assert.equal(c.category, 'UT'); assert.equal(c.assigneeId, 'm'); assert.deepEqual(c.quants, [{ id: 'q', plan: 10, unit: '件', done: 0 }]);
+  for (const k of ['due', 'repeat', 'progress', 'outputs', 'doneAt', 'id']) assert.ok(!(k in c), k);
+});
+test('分割：連番で同じ中身。実績は _1 に残り、等分なら合計が変わらない。元に戻せる', () => {
+  const d = solo(), id = add(d, { title: '設計', due: '2026-12-18', progress: 20, estimateMin: 100, quants: [{ id: 'q', plan: 10, unit: '件' }] });
+  d.run(`putRecord({taskId:'${id}',startedAt:${clock.t - 36e5},endedAt:${clock.t}}); commit()`);
+  const s = d.j(`splitTask('${id}',3,{even:true})`), L = () => d.j('openTasks()').sort((a, b) => a.title < b.title ? -1 : 1);
+  assert.deepEqual(L().map(t => [t.title, t.estimateMin, t.quants[0].plan, t.progress, t.due]), [['設計_1', 34, 4, 20, '2026-12-18'], ['設計_2', 33, 3, 0, '2026-12-18'], ['設計_3', 33, 3, 0, '2026-12-18']]);
+  assert.equal(d.run(`taskActualSec('${id}')`), 3600); assert.equal(d.run(`getTask('${id}').title`), '設計_1');
+  d.ctx.__s = s; d.run(`__s.ids.forEach(x=>removeEnt('task',x)); updateTask('${id}',__s.before); commit()`);
+  assert.deepEqual(L().map(t => [t.title, t.estimateMin, t.quants[0].plan]), [['設計', 100, 10]]);
+  d.run(`splitTask('${id}',2)`); assert.deepEqual(L().map(t => t.estimateMin), [100, 100]);
+});
+test('翌営業日は休日と自分の休暇を飛ばす', () => {
+  const d = solo(); assert.equal(d.run(`myNextWorkKey('2026-12-17')`), '2026-12-18'); assert.equal(d.run(`myNextWorkKey('2026-12-18')`), '2026-12-21');
+  d.run(`patchEnt('member','m',{daysOff:['2026-12-21']}); commit()`); assert.equal(d.run(`myNextWorkKey('2026-12-18')`), '2026-12-22');
+});
 test('個人版の JSON を取り込める（2回でも重複しない）', () => {
   const d = solo(); d.ctx.__x = { projects: [{ id: 'p_1', title: 'A' }], tasks: [{ id: 't_1', title: 'x', projectId: 'p_1', done: false }], records: [{ id: 'r_1', taskId: 't_1', startedAt: 1e12, endedAt: 1e12 + 36e5, kind: 'actual' }, { id: 'r_2', startedAt: 1e12, kind: 'plan' }] };
   assert.deepEqual(d.j('importTaskClock(__x)'), { p: 1, t: 1, r: 1 }); assert.deepEqual(d.j('importTaskClock(__x)'), { p: 0, t: 0, r: 0 });

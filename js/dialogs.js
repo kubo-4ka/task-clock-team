@@ -45,6 +45,12 @@ function whoOk(f, t) {
   const g = f.okGroup.value || w.groupId; return g ? { assigneeId: w.assigneeId, groupId: g, groupOk: true } : { ...w, groupOk: false };
 }
 /* ================= タスク ================= */
+/* 開いた時から変えていれば、コピー・分割の前に保存してもらう（打ちかけの内容を黙って捨てない） */
+const taskFormSnap = () => [...$('#taskForm').elements].filter(i => i.matches('input, select, textarea')).map(i => i.type === 'checkbox' ? i.checked : i.value).join('\u0001');
+function taskFormDirty(what) {
+  if (!$('#taskDialog').open || taskFormSnap() === dlg.taskSnap) return false;
+  toast(`変更がまだ保存されていません。保存してから${what}してください`); return true;
+}
 function openTaskDialog(id = null, defaults = {}) {
   dlg.taskId = id;
   const t = id ? getTask(id) : normEnt('task', { state: 'next', assigneeId: me(), kind: cfg().kinds[0], ...defaults });
@@ -65,6 +71,7 @@ function openTaskDialog(id = null, defaults = {}) {
   openTaskSections(t, !id);
   $('#taskDlgTitle').textContent = id ? 'タスクを編集' : 'タスクを追加';
   $('#taskDeleteBtn').hidden = !id || !canDelete(t);
+  $('#taskCopyBtn').hidden = !id; $('#taskSplitBtn').hidden = !id || !!t.doneAt;
   const al = id ? taskAlerts(t) : [];
   const cf = id ? listConflicts().filter(c => c.id === id) : [];
   $('#taskDlgAlerts').innerHTML = (cf.length ? `<div class="inline-alert critical">🔀 ${esc(cf.map(c => FIELD_LABELS[c.field] || c.field).join('・'))} が競合しています。<button type="button" class="btn small" data-act="goto" data-view="team" data-team="conflicts">選ぶ</button></div>` : '') + al.map(a => `<div class="inline-alert ${a.sev}">${CATS[a.cat].icon} <strong>${esc(a.label)}</strong> ${esc(a.detail)}</div>`).join('');
@@ -76,11 +83,35 @@ function openTaskDialog(id = null, defaults = {}) {
       <p class="muted">登録 ${esc(memberName(t.createdBy) || '—')}　${t.assignedBy ? `割当 ${esc(memberName(t.assignedBy))} ${fmtDay(t.assignedAt)}` : ''}</p>`;
   } else $('#taskDlgRecords').innerHTML = '';
   openDlg('taskDialog');
+  dlg.taskSnap = taskFormSnap();
   if (!id) setTimeout(() => f.title.focus(), 30);
 }
 const personLabel = id => maskBp(id) ? groupName(bpGroupsOf(id)[0]) || 'BP' : memberName(id) || '—';
 ACTIONS['edit-task'] = (el, id) => { if (!getTask(id)) return; closeDlg('projectDialog'); openTaskDialog(id); };
 ACTIONS['new-task'] = () => openTaskDialog();
+ACTIONS['copy-task'] = (el, id) => {
+  const t = getTask(id); if (!t || !canEditTask(t) || taskFormDirty('コピー')) return;
+  openTaskDialog(null, copyFields(t));
+  $('#taskDlgTitle').textContent = 'コピーして作成';
+  $('#taskDlgAlerts').innerHTML = `<div class="inline-alert">「${esc(t.title)}」をコピーしました。期限・繰り返し・今日やる・進捗・アウトプットは空にしてあります。担当と中身を直して「保存」すると、新しいタスクになります（元のタスクは変わりません）。</div>`;
+  setTimeout(() => $('#taskForm').elements.title.select(), 40);
+};
+const EST_SAME = 'そのまま（どれも同じ値）', EST_EVEN = '等分する（合計が変わらない）';
+ACTIONS['split-task'] = async (el, id) => {
+  const t = getTask(id); if (!t || t.doneAt || !canEditTask(t) || taskFormDirty('分割')) return;
+  const amount = [estMinOf(t) && `想定 ${fmtMin(estMinOf(t))}`, ...t.quants.filter(q => q.unit && num(q.plan)).map(q => fmtQty(num(q.plan)) + q.unit)].filter(Boolean);
+  const r = await promptDialog({
+    title: 'タスクを分割', ok: '分割する',
+    text: `「${t.title}」を「${t.title}_1」「${t.title}_2」…と連番を付けて分けます。中身はどれも同じものが入るので、あとでタスクごとに書き直してください。\nこれまでの実績・進捗・詰まりと「今日やる」は _1 に残ります。${t.repeat ? '\n⚠ 繰り返しのタスクなので、分けたタスクもそれぞれ繰り返します。' : ''}${amount.length ? '\n想定時間を「そのまま」にすると、書き直すまで負荷が分割数の分だけ増えて見えます。' : ''}`,
+    fields: [{ name: 'n', label: '分割数', options: ['2', '3', '4', '5', '6', '7', '8', '9', '10'] }, ...(amount.length ? [{ name: 'est', label: `想定時間・数量（いま ${amount.join('・')}）`, options: [EST_SAME, EST_EVEN] }] : [])]
+  });
+  if (!r) return;
+  const s = splitTask(id, +r.n, { even: r.est === EST_EVEN }); if (!s) return;
+  commit(); closeDlg('taskDialog');
+  toast(`${r.n}つに分けました（${s.before.title}_1 ～ _${r.n}）。中身は同じなので、タスクごとに書き直してください`, {
+    label: '元に戻す', fn: () => { s.ids.forEach(x => removeEnt('task', x)); updateTask(id, s.before); commit(); }
+  }, 12000);
+};
 /* 想定時間の目安と、担当者の負荷の見え方を入力中に知らせる */
 function updateTaskHints() {
   const f = $('#taskForm').elements, q = getRows('quants').find(x => x.unit && x.plan);
@@ -366,6 +397,8 @@ function bindDialogs() {
     updateTaskHints(); updateTaskSums(); placeCalFields();
   });
 
+  $('#taskCopyBtn').onclick = e => ACTIONS['copy-task'](e.target, dlg.taskId);
+  $('#taskSplitBtn').onclick = e => ACTIONS['split-task'](e.target, dlg.taskId);
   $('#taskDeleteBtn').onclick = () => { const t = getTask(dlg.taskId); if (t && confirm(`「${t.title}」を削除しますか？（実績の時間は残ります）`)) { removeEnt('task', t.id); if (store.timer.taskId === t.id) { store.timer.levels = levelsForTask(t); store.timer.taskId = ''; saveTimer(); } commit(); closeDlg('taskDialog'); undoDelete('task', t.id, t.title); } };
   // 調停
   $('#triageRows').addEventListener('click', e => {

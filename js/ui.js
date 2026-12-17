@@ -242,6 +242,7 @@ function taskCard(t, { stateSelect = false, showWho = false } = {}) {
     <button class="task-check" data-act="done" data-id="${id}" title="${t.doneAt ? '未完了に戻す' : '完了'}" aria-label="${t.doneAt ? '未完了に戻す' : '完了'}">${t.doneAt ? '✓' : ''}</button>
     <div class="task-body" data-act="edit-task" data-id="${id}" tabindex="0" role="button"><div class="task-title">${esc(t.title)}</div><div class="task-meta">${chips.join('')}</div></div>
     <div class="task-actions">${take}${sel}
+      ${t.doneAt && canEditTask(t) ? `<button class="mini-btn" data-act="copy-task" data-id="${id}" title="このタスクをコピーして、新しいタスクを作る">コピー</button>` : ''}
       ${t.doneAt ? '' : `<button class="mini-btn ${t.issue ? 'stuck' : ''}" data-act="issue" data-id="${id}" title="${t.issue ? '詰まりを解消' : '詰まっていることを知らせる'}" aria-label="詰まり">⛔</button>`}
       ${t.doneAt || !mine ? '' : `<button class="mini-btn ${isToday(t) ? 'on' : ''}" data-act="today" data-id="${id}" title="今日やる" aria-label="今日やる">${isToday(t) ? '★' : '☆'}</button><button class="play ${running ? 'on' : ''}" data-act="play" data-id="${id}" title="${running ? '停止' : '計測開始'}" aria-label="${running ? '停止' : '計測開始'}">${running ? '■' : '▶'}</button>`}
     </div></article>`;
@@ -321,6 +322,10 @@ function renderHome() {
     + (doneToday.length ? `<details><summary>今日完了 ${doneToday.length}件</summary><div class="task-list">${doneToday.map(t => taskCard(t)).join('')}</div></details>` : '');
   $('#alertList').innerHTML = alerts.length ? alerts.slice(0, 10).map(a => alertRow(a)).join('') + (alerts.length > 10 ? `<p class="muted small">ほか ${alerts.length - 10}件</p>` : '') : '<div class="empty">問題はありません 👍</div>';
   renderTimeline(recs, gaps, ws);
+  // 翌営業日が期日：休日・自分の休暇をはさむ時は、その間の日付の分も出す。所属グループ宛ても含む
+  const nextKey = myNextWorkKey(key), soon = [...mine, ...grp].filter(t => dueKey(t) > key && dueKey(t) <= nextKey).sort(taskSort);
+  $('#nextDayHint').textContent = `${fmtDayFull(nextKey)}${addDaysKey(key, 1) < nextKey ? ' まで（間の休みを含む）' : ''}`;
+  $('#nextDayList').innerHTML = soon.length ? soon.map(t => taskCard(t)).join('') : '<div class="empty">翌営業日が期日のタスクはありません</div>';
   const next = mine.filter(t => t.state === 'next' && !isToday(t)).sort(taskSort);
   $('#nextList').innerHTML = next.length ? next.slice(0, 10).map(t => taskCard(t)).join('') + (next.length > 10 ? `<p class="muted small">ほか ${next.length - 10}件</p>` : '') : '<div class="empty">Next はありません。Inbox を振り分けましょう</div>';
 }

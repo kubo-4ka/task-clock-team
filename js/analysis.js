@@ -27,6 +27,12 @@ function addWorkdays(key, n) {
   while (n > 0 && guard++ < 800) { k = addDaysKey(k, 1); if (isWorkday(k)) n--; }
   return k;
 }
+/* 自分の次の勤務日（休日と自分の休暇を飛ばす） */
+function myNextWorkKey(key = todayKey()) {
+  const off = getMember(me())?.daysOff || []; let k = key;
+  for (let i = 0; i < 90; i++) { k = addDaysKey(k, 1); if (isWorkday(k) && !off.includes(k)) break; }
+  return k;
+}
 
 /* ---------- 負荷 ---------- */
 /* ts: 未完了タスク / capOn(日付): その日の稼働(分) / usedToday: 今日すでに使った分

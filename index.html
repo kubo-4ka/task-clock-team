@@ -82,6 +82,10 @@
         <div id="gapList" class="gap-list"></div>
       </section>
       <section class="panel span-2">
+        <div class="panel-head"><h2>翌営業日が期日</h2><span class="muted small" id="nextDayHint"></span></div>
+        <div id="nextDayList" class="task-list"></div>
+      </section>
+      <section class="panel span-2">
         <div class="panel-head"><h2>次にできること（Next）</h2><button class="btn ghost small" data-act="goto" data-view="tasks" data-state="next">すべて</button></div>
         <div id="nextList" class="task-list"></div>
       </section>
@@ -214,7 +218,7 @@
       <div id="taskDlgRecords" class="dlg-records"></div>
     </div>
     <footer>
-      <button type="button" class="btn danger ghost" id="taskDeleteBtn">削除</button><span class="spacer"></span>
+      <button type="button" class="btn danger ghost" id="taskDeleteBtn">削除</button><button type="button" class="btn ghost" id="taskCopyBtn" title="このタスクをコピーして、新しいタスクを作る">コピー</button><button type="button" class="btn ghost" id="taskSplitBtn" title="このタスクを、連番を付けていくつかに分ける">分割</button><span class="spacer"></span>
       <button type="button" class="btn ghost" data-close>キャンセル</button><button class="btn primary">保存</button>
     </footer>
   </form>

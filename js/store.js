@@ -367,6 +367,28 @@ function updateTask(id, fields, reason = '') {
   patchEnt('task', id, f);
   return { task: t, spawnedId };
 }
+/* 写しの担当：他社BPの人へは直接割り当てられないので、会社宛てにする */
+const whoForCopy = t => t.assigneeId && !canAssignTo(t.assigneeId) ? { assigneeId: '', groupId: t.groupId || bpGroupsOf(t.assigneeId)[0] || '' } : { assigneeId: t.assigneeId, groupId: t.groupId };
+/* コピーして作成：案件・担当・想定時間・数量（予定）・インプットなどを引き継ぎ、日付・繰り返し・進捗・詰まり・アウトプットは引き継がない */
+function copyFields(t) {
+  const m = getMember(t.assigneeId), gone = t.assigneeId && !(m && activeOn(m)); // 退場した人の分は自分に（グループ宛てで問題なしなら担当なし）
+  return {
+    title: t.title, kind: t.kind, projectId: t.projectId, category: t.category, tags: [...t.tags], note: t.note, priority: t.priority, estimateMin: t.estimateMin, estDays: t.estDays, outside: t.outside, groupOk: t.groupOk,
+    ...(gone ? { assigneeId: t.groupOk ? '' : me(), groupId: t.groupOk ? t.groupId : '' } : whoForCopy(t)),
+    state: ['waiting', 'later'].includes(t.state) ? 'next' : t.state, quants: t.quants.map(q => ({ ...q, done: 0 })), inputs: structuredClone(t.inputs)
+  };
+}
+/* 分割：元のタスクを「名前_1」にし（実績・進捗・詰まりはそのまま）、同じ中身の「名前_2」～を作る。even なら想定時間・日数・数量を等分 */
+function splitTask(id, n, { even = false } = {}) {
+  const t = getTask(id); if (!t || t.doneAt || !(n >= 2)) return null;
+  const { id: _, m, del, doneAt, progress, issue, held, dueLog, createdAt, createdBy, assignedAt, assignedBy, ...rest } = structuredClone(t);
+  const est = evenParts(t.estimateMin, n), plan = t.quants.map(q => evenParts(num(q.plan), n));
+  const part = i => !even ? {} : { estimateMin: est[i], estDays: Math.round(t.estDays / n * 100) / 100, quants: rest.quants.map((q, k) => ({ ...q, plan: plan[k][i] })) };
+  const parts = Array.from({ length: n }, (_x, i) => ({ title: `${rest.title}_${i + 1}`, ...part(i) })), who = whoForCopy(t);
+  const ids = parts.slice(1).map(p => { const f = { ...structuredClone(rest), ...who, ...p }; f.quants = f.quants.map(q => ({ ...q, done: 0 })); return addTask(f).id; });
+  updateTask(id, parts[0]);
+  return { ids, before: { title: rest.title, estimateMin: rest.estimateMin, estDays: rest.estDays, quants: rest.quants } };
+}
 const nextOccId = (t, due) => (t.id.split('-')[0] + '-' + due.replace(/\D/g, '')).slice(0, 64);
 function dropUntouchedSpawn(t) {
   const due = t.repeat && t.due && nextOccurrence(t.due, t.repeat); if (!due) return;
