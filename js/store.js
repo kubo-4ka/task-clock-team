@@ -262,10 +262,20 @@ const isBpLead = () => getMember(me())?.role === 'bplead';
 /* サブリーダー以上は誰でも、BP責任者は同じ会社の人だけ、個人の記録・集計を見られる */
 const canViewMember = id => id === me() || (isManager() && !maskBp(id)) || (isBpLead() && bpGroupsOf(id).some(g => inGroup(me(), g)));
 /* 削除できるのは、自分が登録したもの。サブリーダー以上は何でも */
-/* 実績の代理入力（試験運用など）：サブリーダー以上が、記録を見られる相手の分を入力・修正できる */
-const canProxyFor = id => !!id && id !== me() && isManager() && canViewMember(id);
+/* 実績の代理入力（急な不在など）：サブリーダー以上とBP責任者（自社の人だけ）が、記録を見られる相手の分を入力・修正できる */
+const canProxyFor = id => !!id && id !== me() && (isManager() || isBpLead()) && canViewMember(id);
 /* その記録を直せるか：本人、または代理できる人（チーム外タスクの記録は本人だけ） */
 const canEditRecord = r => !!r && (r.memberId === me() || (canProxyFor(r.memberId) && !isOutsideRec(r)));
+/* 記録の画面で選べるタスク。後から入れる時のために、最近完了したものも出す。
+ * 代理の時は、不在の間に担当を替えたものも選べるように、ほかの人の分も出す（チーム外は代理では触れない） */
+function recTaskGroups(mid, curId = '') {
+  const proxy = mid !== me(), since = now() - 31 * DAY_MS;
+  const ok = t => t.id !== curId && !outsideHidden(t) && !(proxy && t.outside) && (!t.doneAt || t.doneAt >= since);
+  const his = t => t.assigneeId === mid || ((!t.assigneeId || t.groupOk) && !!t.groupId && inGroup(mid, t.groupId));
+  const list = tasks().filter(ok).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja')), cur = getTask(curId);
+  return [['今の選択', cur ? [cur] : []], ['未完了', list.filter(t => !t.doneAt && his(t))], ['最近完了したもの（31日以内）', list.filter(t => t.doneAt && his(t))],
+    ['ほかの人のタスク（担当が替わったものなど）', proxy ? list.filter(t => !his(t)) : []]].filter(g => g[1].length);
+}
 const canDelete = e => !!e && (isManager() || e.createdBy === me());
 /* チーム外タスクは、登録した本人と担当の人だけが中身を見られ、編集は登録した本人だけ */
 const OUTSIDE_LABEL = 'チーム外タスク';

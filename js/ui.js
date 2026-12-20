@@ -386,7 +386,7 @@ function renderOptionLists() {
   setOptions('#rPName', options(PROJ_NAME_MODES)); if ($('#rPName').value !== store.settings.reportProjName) $('#rPName').value = store.settings.reportProjName || 'short';
   setOptions('#rKind', '<option value="">すべて</option>' + options(kinds.map(k => [k, k])));
   setOptions('#rWho', `<option value="">チーム全体</option><option value="m:${esc(me())}">自分</option><optgroup label="グループ">${options(groups().map(g => ['g:' + g.id, g.name]))}</optgroup><optgroup label="メンバー">${options(ms.filter(m => m.id !== me()).map(m => ['m:' + m.id, m.name]))}</optgroup>${formerMs.length ? `<optgroup label="退場した人・参画前の人">${options(formerMs.map(m => ['m:' + m.id, `${m.name}（${spanLabel(m)}）`]))}</optgroup>` : ''}`);
-  // サブリーダー以上は、各自の記録を見られる（見るだけ）
+  // サブリーダー以上（と自社の分だけBP責任者）は、各自の記録を見て代理で入力できる
   const viewable = ms.filter(m => m.id !== me() && canViewMember(m.id)), formerV = formerMs.filter(m => canViewMember(m.id)), rw = $('#recWho'); rw.hidden = !viewable.length && !formerV.length;
   if (!rw.hidden) setOptions('#recWho', `<option value="">自分の記録</option><optgroup label="メンバー">${options(viewable.map(m => [m.id, m.name]))}</optgroup>${formerV.length ? `<optgroup label="退場した人など">${options(formerV.map(m => [m.id, m.name]))}</optgroup>` : ''}`);
   const dl = (id, vals) => setHtml($(id), [...new Set(vals.filter(Boolean))].map(v => `<option value="${esc(v)}">`).join(''));
@@ -413,7 +413,7 @@ function progressBar(s) {
   return `<div class="prog" title="完了 ${s.donePct}%　本日までの予定 ${s.planPct}%"><span class="prog-track"><b style="width:${Math.min(100, s.donePct)}%"></b>${s.planPct ? `<i style="left:${Math.min(100, s.planPct)}%"></i>` : ''}</span><small>完了 ${s.donePct}%${s.planPct ? `・予定 ${s.planPct}%` : ''}</small></div>`;
 }
 
-/* ================= 記録（年→月→日の折り畳み。サブリーダー以上は他の人の分も見るだけできる） ================= */
+/* ================= 記録（年→月→日の折り畳み。代理できる人は他の人の分も扱える） ================= */
 function renderRecords() {
   const range = $('#recRange').value, onlyUn = $('#recUnassigned').checked, q = cmpKey($('#recSearch').value), d0 = bizDayStartOfKey(todayKey());
   const from = range === 'all' ? 0 : addDays(d0, -(+range - 1));

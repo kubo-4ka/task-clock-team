@@ -62,6 +62,7 @@ function openTaskDialog(id = null, defaults = {}) {
   f.title.value = t.title; f.project.value = projectTitle(t.projectId); f.category.value = t.category;
   f.who.innerHTML = whoOptions(whoOf(t)); f.who.value = whoOf(t);
   f.dueDate.value = dueKey(t); f.dueTime.value = t.due.length > 10 ? t.due.slice(11, 16) : '';
+  $('#doneDateField').hidden = !t.doneAt; f.doneDate.max = todayKey(); f.doneDate.value = t.doneAt ? bizDayKey(t.doneAt) : '';
   f.state.value = t.state; f.estimate.value = estText(t.estimateMin); f.estDays.value = t.estDays || ''; f.progress.value = t.progress || '';
   f.groupOk.checked = !!t.groupOk; f.okGroup.innerHTML = options(allGroups().filter(g => activeOn(g) || g.id === t.groupId).map(g => [g.id, g.name]), t.groupId); f.okGroup.value = t.groupId || (whoOf(t).startsWith('g:') ? whoOf(t).slice(2) : myGroups()[0] || '');
   f.interrupt.checked = !id && !!defaults.interrupt; f.today.checked = isToday(t); f.outside.checked = !!t.outside;
@@ -139,6 +140,12 @@ async function submitTask() {
   if (f.estimate.value.trim() && !parseEstimate(f.estimate.value)) { toast('想定時間は 30m / 1.5h / 15h のように入力してください'); f.estimate.focus(); return; }
   const id = dlg.taskId, fields = taskFormFields(), today = f.today.checked, force = f.interrupt.checked;
   if (force) fields.interrupt = true;
+  // 完了日の直し：後から（代わりに）完了にした時に、実際に終わった日へ合わせる
+  const cur = id ? getTask(id) : null, dd = f.doneDate.value;
+  if (cur?.doneAt && dd && dd !== bizDayKey(cur.doneAt)) {
+    if (dd > todayKey()) { toast('完了日に先の日付は入れられません'); f.doneDate.focus(); return; }
+    fields.doneAt = Math.min(now(), parseDateKey(dd) + 12 * HOUR_MS);
+  }
   const save = (extra = []) => {
     const tid = id || addTask(fields).id;
     if (id) updateTask(id, fields);
@@ -314,11 +321,10 @@ function submitGroup() {
 function openRecordDialog(id = null, defaults = {}) {
   const r = id ? getRecord(id) : { taskId: '', levels: [], tags: [], startedAt: now() - HOUR_MS, endedAt: now(), note: '', memberId: me(), ...defaults };
   if (!r) return;
-  if (id ? !canEditRecord(r) : (r.memberId !== me() && !canProxyFor(r.memberId))) { toast(isOutsideRec(r) ? 'チーム外タスクの記録は、本人だけが直せます' : '他の人の記録は、本人（またはサブリーダー以上の代理）だけが直せます'); return; }
+  if (id ? !canEditRecord(r) : (r.memberId !== me() && !canProxyFor(r.memberId))) { toast(isOutsideRec(r) ? 'チーム外タスクの記録は、本人だけが直せます' : '他の人の記録は、本人（または代理できるサブリーダー以上・同じ会社のBP責任者）だけが直せます'); return; }
   dlg.recordId = id; const mid = dlg.recMember = r.memberId || me(), isProxy = mid !== me();
   const f = $('#recordForm').elements;
-  const ts = tasks().filter(t => t.id === r.taskId || (!t.doneAt && !outsideHidden(t) && (t.assigneeId === mid || (!t.assigneeId && t.groupId && inGroup(mid, t.groupId))))).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja'));
-  f.taskId.innerHTML = '<option value="">（未割当）</option>' + options(ts.map(t => [t.id, `${projectTitle(t.projectId) ? projectTitle(t.projectId) + ' › ' : ''}${t.title}`]), r.taskId);
+  f.taskId.innerHTML = '<option value="">（未割当）</option>' + recTaskGroups(mid, r.taskId).map(([label, ts]) => `<optgroup label="${esc(label)}">${options(ts.map(t => [t.id, `${projectTitle(t.projectId) ? projectTitle(t.projectId) + ' › ' : ''}${taskTitle(t)}${label.startsWith('ほか') ? `（${assigneeLabel(t)}）` : ''}`]), r.taskId)}</optgroup>`).join('');
   f.label.value = getTask(r.taskId) ? '' : r.levels.filter(Boolean).join(' › '); f.tags.value = r.tags.join(' ');
   f.date.value = dateKey(r.startedAt); f.start.value = toTimeInput(r.startedAt); f.end.value = toTimeInput(r.endedAt); f.note.value = r.note;
   $('#recordDlgTitle').textContent = (id ? '記録を編集' : '記録を手入力') + (isProxy ? `（代理：${memberName(mid)}さんの分）` : ''); $('#recordDeleteBtn').hidden = !id;
@@ -429,7 +435,8 @@ function bindDialogs() {
   // 汎用
   $('#promptForm').addEventListener('submit', e => { e.preventDefault(); const data = {}; $$('#promptFields [name]').forEach(i => { data[i.name] = i.value; }); settlePrompt(data); closeDlg('promptDialog'); });
   $('#promptAlt').onclick = () => { settlePrompt('alt'); closeDlg('promptDialog'); };
-  $('#promptDialog').addEventListener('close', () => settlePrompt(null));
+  // close は描画に合わせて遅れて届く。続けて次の入力を開いていたら、そちらを取り消さない
+  $('#promptDialog').addEventListener('close', () => { if (!$('#promptDialog').open) settlePrompt(null); });
 }
 async function copyText(v) { try { await navigator.clipboard.writeText(v); toast('コピーしました'); } catch { toast('コピーできませんでした'); } }
 

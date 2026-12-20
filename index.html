@@ -176,6 +176,7 @@
         <label class="field">状態 <select name="state"><option value="inbox">Inbox</option><option value="next">Next</option><option value="waiting">Waiting（回答待ち）</option><option value="calendar">Calendar（日時固定）</option><option value="later">Later（中断・保留）</option></select></label>
         <label class="field"><span id="dueLbl">期限</span> <span class="row-gap nowrap"><input type="date" name="dueDate"><input type="time" name="dueTime" aria-label="時刻"></span></label>
         <label class="field">担当 <select name="who"></select></label>
+        <label class="field" id="doneDateField" title="後から完了にした時は、実際に終わった日に直してください。完了の件数・期限内の率・数量の集計はこの日で数えます" hidden>完了日 <input type="date" name="doneDate"></label>
       </div>
       <div class="row-gap wrap" id="groupOkRow"><label class="check" title="定例会などグループ全員の予定。担当者未定を問題として出しません。担当を選ぶとファシリテーター等として表示します"><input type="checkbox" name="groupOk"> グループ宛てで問題なし</label><label class="field inline" id="okGroupField">宛先のグループ <select name="okGroup"></select></label></div>
       <p class="muted small" id="whoHint"></p>

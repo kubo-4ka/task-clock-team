@@ -150,7 +150,8 @@ async function setupSync() {
   store.onLocalChange = () => { sync.S.dirty.state = true; schedulePush(); };
   store.onRecordChange = r => { sync.markRecord(r); schedulePush(); };
   store.onTimerChange = () => { sync.S.dirty.live = true; schedulePush(); };
-  if (DEMO) sync.S.dir = await navigator.storage.getDirectory().then(r => r.getDirectoryHandle('team-demo', { create: true }));
+  // お試しの仮の共有フォルダ。index.html を直接開いた時（file://）は作れないので、フォルダなしで動かす
+  if (DEMO) { try { sync.S.dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('team-demo', { create: true }); } catch { sync.S.dir = null; } }
   else if (canUseDir()) { try { sync.S.dir = await kvGet('dir') || null; } catch { sync.S.dir = null; } }
   sync.markAll();
   startSyncLoop();

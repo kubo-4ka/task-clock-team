@@ -154,6 +154,21 @@ test('分割：連番で同じ中身。実績は _1 に残り、等分なら合�
   assert.deepEqual(L().map(t => [t.title, t.estimateMin, t.quants[0].plan]), [['設計', 100, 10]]);
   d.run(`splitTask('${id}',2)`); assert.deepEqual(L().map(t => t.estimateMin), [100, 100]);
 });
+test('代理の記録：完了したもの・担当が替わったものも選べる。チーム外は出ない。本人の時はほかの人の分を出さない', () => {
+  const d = solo(); d.run(`patchEnt('member','m',{role:'subleader'}); createEnt('member',{name:'休',no:2},'x'); commit()`);
+  const mk = f => add(d, f); mk({ title: '途中', assigneeId: 'x' }); const done = mk({ title: '済み', assigneeId: 'x' }), old = mk({ title: '昔', assigneeId: 'x' }); mk({ title: '交代', assigneeId: 'm' }); mk({ title: '外', assigneeId: 'x', outside: true });
+  d.run(`updateTask('${done}',{doneAt:now()}); updateTask('${old}',{doneAt:now()-40*DAY_MS}); commit()`);
+  const G = id => Object.fromEntries(d.j(`recTaskGroups('${id}')`).map(([l, ts]) => [l.slice(0, 2), ts.map(t => t.title)]));
+  assert.deepEqual(G('x'), { '未完': ['途中'], '最近': ['済み'], 'ほか': ['交代'] }); assert.deepEqual(G('m'), { '未完': ['交代'] });
+});
+test('代理入力：BP責任者は自社の人だけ。サブリーダー以上は他社の個人には触れない。メンバーはできない', () => {
+  const d = solo(); d.run(`for (const [g,k] of [['A','bp'],['B','bp'],['T','team']]) createEnt('group',{name:g,kind:k},g);
+    createEnt('member',{name:'長',role:'bplead',groups:['A','T']},'lead'); createEnt('member',{name:'a1',groups:['A','T']},'a1'); createEnt('member',{name:'b1',groups:['B','T']},'b1'); createEnt('member',{name:'社',groups:['T']},'s1'); createEnt('member',{name:'副',role:'subleader',groups:['T']},'sub'); commit()`);
+  const can = who => { d.run(`store.settings.me='${who}'`); return d.j(`['a1','b1','s1','lead','sub'].filter(canProxyFor)`); };
+  assert.deepEqual(can('lead'), ['a1']); assert.deepEqual(can('sub'), ['s1']); assert.deepEqual(can('a1'), []); assert.deepEqual(can('s1'), []);
+  d.run(`store.settings.me='a1'; putRecord({id:'r1',startedAt:${clock.t - 36e5},endedAt:${clock.t}}); store.settings.me='b1'; putRecord({id:'r2',startedAt:${clock.t - 36e5},endedAt:${clock.t}}); store.settings.me='lead'`);
+  assert.deepEqual(d.j(`['r1','r2'].map(i=>canEditRecord(getRecord(i)))`), [true, false]);
+});
 test('翌営業日は休日と自分の休暇を飛ばす', () => {
   const d = solo(); assert.equal(d.run(`myNextWorkKey('2026-12-17')`), '2026-12-18'); assert.equal(d.run(`myNextWorkKey('2026-12-18')`), '2026-12-21');
   d.run(`patchEnt('member','m',{daysOff:['2026-12-21']}); commit()`); assert.equal(d.run(`myNextWorkKey('2026-12-18')`), '2026-12-22');

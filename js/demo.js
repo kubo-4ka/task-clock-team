@@ -474,11 +474,11 @@ function showDemoPicker(canCancel = false) {
   el.innerHTML = `<div class="onboard panel"><h2>お試し：誰の視点で見ますか？</h2>
     <p class="muted small">ウォーターフォール開発の現場で約1年記録した、架空のチームのデータです。選ぶと、表示の設定・折り畳みなどを初期化して開きます（データはそのまま）。ヘッダーの「お試し」から、いつでも切り替えられます。</p>
     <div class="demo-views">${DEMO_VIEWS.filter(v => getMember(v[0])).map(([id, role, name, sub, mode]) => `<button class="demo-view" data-demo-view="${id}"><b>${esc(role)}</b><span>${esc(name)}さん・${mode === 'full' ? '多機能' : 'シンプル'}表示</span><small>${esc(sub)}</small></button>`).join('')}</div>
-    <div class="row-gap mt">${canCancel ? '<button class="btn ghost" id="demoCancel">やめる</button>' : ''}<button class="btn ghost small" data-act="demo-reset">データも作り直す</button><a href="./" class="small">お試しを終わる</a></div></div>`;
+    <div class="row-gap mt">${canCancel ? '<button class="btn ghost" id="demoCancel">やめる</button>' : ''}<button class="btn ghost small" data-act="demo-reset">データも作り直す</button><a href="${esc(location.pathname)}" class="small">お試しを終わる</a></div></div>`;
   $$('[data-demo-view]', el).forEach(b => { b.onclick = () => demoPick(b.dataset.demoView); });
   if ($('#demoCancel')) $('#demoCancel').onclick = () => { el.hidden = true; };
 }
-function demoPick(id) {
+async function demoPick(id) {
   if (store.timer.running) stopTimer({ discard: true }); // お試しの計測は残さない
   const v = DEMO_VIEWS.find(x => x[0] === id), today = todayKey(), lim = addDaysKey(today, 3);
   const s = { ...structuredClone(LOCAL_DEFAULTS), me: id, viewMode: v[4], seenSince: now() - 2 * DAY_MS, idleNotifyMin: 0 };
@@ -486,12 +486,12 @@ function demoPick(id) {
   const mine = openTasks().filter(t => t.assigneeId === id && !['later', 'calendar', 'waiting', 'inbox'].includes(t.state) && (t.start || '') <= today).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1);
   const soon = mine.filter(t => t.due && t.due.slice(0, 10) <= lim);
   s.today = Object.fromEntries((soon.length ? soon : mine.slice(0, 3)).map(t => [t.id, today]));
-  commit();
+  commit(); await flush(); // 保存の途中で開き直すとデータが失われ、作り直しでマネージャの視点に戻ってしまう
   localStorage.setItem(LS_SETTINGS, JSON.stringify(s));
   localStorage.setItem(LS_TIMER, JSON.stringify(emptyTimer()));
   localStorage.setItem(OPEN_KEY, JSON.stringify(['共有フォルダ']));
   sessionStorage.setItem(DEMO_PICKED, '1');
-  setTimeout(() => location.reload(), 300);
+  location.reload();
 }
 /* 自分も、今日の最後の記録の続きを計測中にしておく */
 function demoMyTimer() {

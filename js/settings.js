@@ -22,7 +22,7 @@ function renderSettings() {
       <div class="btn-row"><button class="btn primary" data-act="choose-dir">${sync.S.dir ? '共有フォルダを選び直す' : '共有フォルダを選ぶ'}</button><button class="btn ghost" data-act="sync-now">今すぐ同期</button></div>
       ${inNum('data-set', 'syncSec', '同期の間隔（秒、15以上）', s.syncSec, 'min="15" max="600"')}${inText('data-set', 'syncPathNote', '共有フォルダの場所（メモ）', s.syncPathNote, 'placeholder="例: \\\\nas01\\share\\team-clock"')}
       <h3 class="sub-h">フォルダが使えない場合（手渡し）</h3><div class="btn-row"><button class="btn ghost" data-act="export-file">ファイルに書き出す</button><label class="btn ghost file-btn">ファイルを取り込む<input type="file" id="importFile" accept=".json" multiple></label></div>`),
-    panel('自分', `<p>${m ? `${memberNo(m)} <strong>${esc(m.name)}</strong>（${ROLE_LABELS[m.role]}）` : '未設定'}</p><div class="btn-row"><button class="btn ghost" data-act="edit-member" data-id="${esc(me())}">自分の情報を編集</button><button class="btn ghost" data-act="switch-me">別のメンバーとして使う…</button></div>
+    panel('自分', `<p>${m ? `${memberNo(m)} <strong>${esc(m.name)}</strong>（${ROLE_LABELS[m.role]}）` : '未設定'}</p><div class="btn-row"><button class="btn ghost" data-act="edit-member" data-id="${esc(me())}">自分の情報を編集</button></div>
       <h3 class="sub-h">個人版 Task Clock からの移行</h3><p class="muted small">個人版で書き出した JSON を取り込むと、タスク・案件・実績が自分のものとして入ります。<b>内容はチーム全員から見えるようになります。</b></p><label class="btn ghost file-btn">個人版の JSON を取り込む<input type="file" id="importPersonal" accept=".json"></label>`),
     panel('表示', `<div class="grid-2">${inSel('data-set', 'theme', 'テーマ', s.theme, [['light', 'ライト'], ['middle', 'ミドル'], ['dark', 'ダーク']])}${inSel('data-set', 'density', '表示密度', s.density, [['normal', '標準'], ['compact', 'コンパクト']])}${inSel('data-set', 'navPosition', 'タブの位置', s.navPosition, [['auto', '自動（狭い画面は下）'], ['top', '上'], ['bottom', '下']])}</div>${inChk('data-set', 'clockEnabled', 'ヘッダーに時計を表示', s.clockEnabled)}${inChk('data-set', 'showNavBack', 'ヘッダーに「← 戻る」を表示（Alt+← ・マウスの戻るボタンでも戻れます）', s.showNavBack !== false)}`),
     panel('自分の勤務と記録', `<div class="grid-2"><label class="field">勤務日の始業時刻<input type="time" data-set="workStart" value="${esc(s.workStart)}"></label><label class="field">日付の区切り時刻<input type="time" data-set="dayBoundary" value="${esc(s.dayBoundary)}"></label>${inSel('data-set', 'workStartMode', '始業の判定', s.workStartMode, [['first', 'その日の最初の記録から'], ['fixed', '勤務日は始業時刻から']])}${inNum('data-set', 'gapMinMinutes', '未記録とみなす空き（分）', s.gapMinMinutes, 'min="1"')}${inNum('data-set', 'minRecordSec', '記録しない短い計測（秒未満）', s.minRecordSec, 'min="0"')}${inNum('data-set', 'longTimerHours', '停止時に終了時刻を確認（時間超）', s.longTimerHours, 'min="1"')}${inNum('data-set', 'sessionIdleHours', '勤務終了とみなす無記録（時間）', s.sessionIdleHours, 'min="1"')}</div>`),
@@ -86,7 +86,6 @@ function renderSyncChip() {
 ACTIONS['sync-now'] = async () => { if (!sync.S.dir) { setView('settings'); return; } const n = await sync.run({ request: true }); toast(sync.S.status === 'ok' ? `同期しました${n ? `（${n}件の更新）` : ''}` : sync.S.error || 'アクセスが許可されませんでした'); renderAll(); };
 ACTIONS['choose-dir'] = async () => { try { const n = await chooseSharedDir(); if (n) toast(`共有フォルダ「${n}」につなぎました`); } catch (e) { if (e.name !== 'AbortError') toast(e.message, null, 9000); } renderSyncChip(); renderAll(); };
 ACTIONS['export-file'] = () => downloadText(`team_clock_${stamp()}.json`, JSON.stringify(bundle()));
-ACTIONS['switch-me'] = () => { if (DEMO) { showDemoPicker(true); return; } if (store.timer.running) { toast('計測を停止してから切り替えてください'); return; } showOnboard(true); };
 ACTIONS['add-hol'] = () => { const d = $('#holDate').value; if (!d) { toast('日付を入れてください'); return; } const work = !!$('#holWork').value; setCfg({ holidays: [...cfg().holidays.filter(h => h.date !== d), { date: d, name: $('#holName').value.trim() || (work ? '出勤日' : '休日'), work }].sort((a, b) => a.date < b.date ? -1 : 1) }); document.activeElement.blur(); commit(); };
 ACTIONS['del-hol'] = (el, d) => { setCfg({ holidays: cfg().holidays.filter(h => h.date !== d) }); commit(); };
 ACTIONS.wipe = async () => { const r = await promptDialog({ title: '最終確認', text: 'このPCのデータを消去します。確認のため「消去」と入力してください。', fields: [{ name: 'w', placeholder: '消去' }], ok: '消去する' }); if (r?.w === '消去') { await wipeAll(); location.reload(); } else if (r) toast('中止しました'); };
@@ -139,8 +138,8 @@ async function importFiles(input) {
 /* ================= はじめての画面 ================= */
 /* はじめての画面：チームに参加する／新しくチームを始める／サンプルで試す */
 let obMode = '';
-function showOnboard(canCancel = false, mode = obMode) {
-  obMode = canCancel ? '' : mode;
+function showOnboard(mode = obMode) {
+  obMode = mode;
   const el = $('#overlay'), ms = members();
   el.hidden = false;
   const dirBtn = label => `<div class="row-gap"><button class="btn ${sync.S.dir ? 'ghost' : 'primary'}" id="obDir">${sync.S.dir ? `✓ ${esc(sync.S.dir.name)}（選び直す）` : label}</button>${canUseDir() ? '' : '<span class="warn-text small">このブラウザでは使えません（Edge か Chrome で開いてください）</span>'}</div>`;
@@ -148,8 +147,7 @@ function showOnboard(canCancel = false, mode = obMode) {
   const form = (role, roles) => `<form id="obForm" class="row-gap"><input name="name" placeholder="名前（あだ名でも可）" required class="grow" autocomplete="off" aria-label="名前"><select name="role" aria-label="役割">${options(Object.entries(ROLE_LABELS).filter(([k]) => roles.includes(k)), role)}</select><button class="btn primary">登録して始める</button></form>`;
   const back = '<div class="row-gap mt"><button type="button" class="btn ghost small" data-ob-mode="">← 始め方の選択に戻る</button></div>';
   let body;
-  if (canCancel) body = `<h2>別のメンバーとして使う</h2>${list}<p class="muted small">一覧にいない場合は新しく登録します。</p>${form('member', Object.keys(ROLE_LABELS))}<div class="row-gap mt"><button class="btn ghost" id="obCancel">やめる</button></div>`;
-  else if (obMode === 'join') body = `<h2>チームに参加する</h2>
+  if (obMode === 'join') body = `<h2>チームに参加する</h2>
     <h3>1. 共有フォルダを選ぶ</h3><p class="muted small">リーダーから伝えられた共有フォルダ（例 \\\\nas01\\share\\team-clock）を選びます。フォルダへのアクセスを聞かれたら「アクセスのたびに許可」を選ぶと、次回から聞かれにくくなります。</p>${dirBtn('共有フォルダを選ぶ')}
     <h3>2. 一覧から自分を選ぶ</h3>${sync.S.dir ? `${list || '<p class="warn-text small">まだメンバーが登録されていません。リーダーに登録を頼むか、下で自分を登録してください。</p>'}<details class="mt"><summary class="small">一覧に自分がいない場合（自分で登録する）</summary>${form('member', ['member', 'bplead'])}</details>` : '<p class="muted small">共有フォルダを選ぶと、リーダーが登録したメンバーの一覧が出ます。</p>'}${back}`;
   else if (obMode === 'new') body = `<h2>新しくチームを始める</h2><p class="muted small">チームで最初の1人（サブリーダー以上）が行います。</p>
@@ -168,13 +166,16 @@ function showOnboard(canCancel = false, mode = obMode) {
     obMode = ''; saveSettings(); sync.markAll(); el.hidden = true; commit(); schedulePush(500);
     if (isNew) { applyTheme(); ui.teamTab = 'members'; setView('team'); toast('次は「＋ メンバー」「＋ グループ・会社」で登録し、案件の画面で案件を登録してください', null, 12000); }
   };
-  if ($('#obDir')) $('#obDir').onclick = async () => { await ACTIONS['choose-dir'](); showOnboard(canCancel, obMode); };
-  if ($('#obCancel')) $('#obCancel').onclick = () => { el.hidden = true; };
-  $$('[data-ob-mode]', el).forEach(b => { b.onclick = () => showOnboard(false, b.dataset.obMode); });
-  $$('[data-ob]', el).forEach(b => { b.onclick = () => done(b.dataset.ob); });
-  if ($('#obForm')) $('#obForm').onsubmit = e => {
+  if ($('#obDir')) $('#obDir').onclick = async () => { await ACTIONS['choose-dir'](); showOnboard(); };
+  $$('[data-ob-mode]', el).forEach(b => { b.onclick = () => showOnboard(b.dataset.obMode); });
+  // 押し間違いのまま始まらないよう、どのフォルダの誰として使うかを確かめてから始める
+  const sure = async (who, extra = '') => !!await promptDialog({ title: 'この内容で始めますか？', ok: 'この人として始める',
+    text: `共有フォルダ：${sync.S.dir ? sync.S.dir.name : '未設定（後から設定できます）'}\n利用者：${who}\n\n${extra}これ以降、このPCでつけた記録はこの人のものになります。始めた後は、利用者を変えられません。間違えた時は、設定 ›「危険な操作」でこのPCのデータを消去して、最初からやり直してください。` });
+  $$('[data-ob]', el).forEach(b => { b.onclick = async () => { const m = getMember(b.dataset.ob); if (m && await sure(`${memberNo(m)} ${m.name}（${ROLE_LABELS[m.role] || ''}）`)) done(m.id); }; });
+  if ($('#obForm')) $('#obForm').onsubmit = async e => {
     e.preventDefault();
     const f = e.target.elements, id = uid('m');
+    if (!await sure(`${f.name.value.trim() || '名前なし'}（${ROLE_LABELS[f.role.value]}）`, '新しいメンバーとして登録します。')) return;
     store.settings.me = id;
     createEnt('member', { name: f.name.value.trim() || '名前なし', role: f.role.value, no: nextMemberNo(), createdBy: id }, id);
     const no = memberNo(getMember(id)); done(id); toast(`${no} で登録しました`);
