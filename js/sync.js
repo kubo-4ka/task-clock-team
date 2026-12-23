@@ -9,11 +9,15 @@
  *
  * 各端末は「自分の端末IDのファイル」だけを書き、他の端末のファイルは読むだけ。
  * 同じファイルへ2台が書くことがないので、ファイルの上書き事故は起きない。
+ *
+ * 共有フォルダ1つ＝1チーム。複数のチームにつなぐ時は、チームごとに同期を1つずつ動かし、そのチームのデータだけを読み書きする。
+ * 見るだけのチーム（自分をメンバーとして選んでいない）には、何も書かない。
  */
 const MARKER = 'team-clock.json';
 const SUBDIRS = ['state', 'records', 'live'];
 
 function createSync(opt) {
+  const sid = opt.sid || '', mine = e => (e.sp || '') === sid, meHere = () => meIn(sid);
   const S = {
     dir: null, status: 'none', // none / ask / ok / error
     lastAt: 0, lastPullCount: 0, error: '', seen: new Map(), bad: new Map(),
@@ -54,29 +58,29 @@ function createSync(opt) {
   function apply(name, x) {
     if (x?.app !== 'TaskClockTeam') return 0;
     let n = 0;
-    if (name === 'live') { if (x.dev && x.dev !== store.dev) { store.live.set(x.dev, { memberId: String(x.memberId || ''), timer: x.timer && num(x.timer.startedAt) ? { taskId: String(x.timer.taskId || ''), label: String(x.timer.label || ''), startedAt: num(x.timer.startedAt) } : null, at: num(x.at), closed: !!x.closed && x.day === todayKey() }); n++; } }
-    else if (name === 'records') { for (const r of x.recs || []) if (mergeRecord(r)) n++; }
-    else for (const t of TYPES) for (const e of x.ents?.[t] || []) if (mergeEnt(t, e)) n++;
+    if (name === 'live') { if (x.dev && x.dev !== store.dev) { store.live.set(sid + '|' + x.dev, { sp: sid, dev: x.dev, memberId: String(x.memberId || ''), timer: x.timer && num(x.timer.startedAt) ? { taskId: String(x.timer.taskId || ''), label: String(x.timer.label || ''), startedAt: num(x.timer.startedAt) } : null, at: num(x.at), closed: !!x.closed && x.day === todayKey() }); n++; } }
+    else if (name === 'records') { for (const r of x.recs || []) if (mergeRecord(r, sid)) n++; }
+    else for (const t of TYPES) for (const e of x.ents?.[t] || []) if (mergeEnt(t, e, sid)) n++;
     return n;
   }
   function statePayload() {
     const ents = {};
-    for (const t of TYPES) ents[t] = [...store.ents[t].values()].filter(e => e.m?.vv[store.dev]);
-    return { app: 'TaskClockTeam', dev: store.dev, memberId: me(), at: now(), ents };
+    for (const t of TYPES) ents[t] = [...store.ents[t].values()].filter(e => mine(e) && e.m?.vv[store.dev]);
+    return { app: 'TaskClockTeam', dev: store.dev, memberId: meHere(), at: now(), ents };
   }
   function livePayload() {
-    const tm = store.timer;
-    return { app: 'TaskClockTeam', dev: store.dev, memberId: me(), at: now(), day: todayKey(), closed: store.settings.closedDay === todayKey(), timer: tm.running ? { taskId: getTask(tm.taskId)?.outside ? '' : tm.taskId, label: sharedTimerName(), startedAt: tm.startedAt } : null };
+    const tm = store.timer, on = tm.running && timerSid() === sid; // ほかのチームの作業は書かない
+    return { app: 'TaskClockTeam', dev: store.dev, memberId: meHere(), at: now(), day: todayKey(), closed: store.settings.closedDay === todayKey(), timer: on ? { taskId: getTask(tm.taskId)?.outside ? '' : tm.taskId, label: sharedTimerName(), startedAt: tm.startedAt } : null };
   }
   async function push() {
-    if (!me()) return; // 誰の端末か決まるまで書かない
+    if (!meHere()) return; // 誰の端末か決まるまで・見るだけのチームには書かない
     if (S.dirty.state) {
       S.dirty.state = false;
       try { await writeJson(await sub('state', true), store.dev + '.json', statePayload()); } catch (e) { S.dirty.state = true; throw e; }
     }
     for (const ym of [...S.dirty.months]) {
       S.dirty.months.delete(ym);
-      const recs = [...store.recs.values()].filter(r => r.dev === store.dev && monthOf(r.startedAt) === ym);
+      const recs = [...store.recs.values()].filter(r => mine(r) && r.dev === store.dev && monthOf(r.startedAt) === ym);
       try { await writeJson(await sub('records', true), `${store.dev}_${ym}.json`, { app: 'TaskClockTeam', dev: store.dev, recs }); } catch (e) { S.dirty.months.add(ym); throw e; }
     }
     if (S.dirty.live) {
@@ -84,13 +88,13 @@ function createSync(opt) {
       try { await writeJson(await sub('live', true), store.dev + '.json', livePayload()); } catch (e) { S.dirty.live = true; throw e; }
     }
   }
-  async function permission(request) {
-    if (!S.dir) return false;
-    if (!S.dir.queryPermission) return true;
+  async function permission(request, dir = S.dir) {
+    if (!dir) return false;
+    if (!dir.queryPermission) return true;
     const o = { mode: 'readwrite' };
-    if (await S.dir.queryPermission(o) === 'granted') return true;
+    if (await dir.queryPermission(o) === 'granted') return true;
     if (!request) return false;
-    try { return await S.dir.requestPermission(o) === 'granted'; } catch { return false; }
+    try { return await dir.requestPermission(o) === 'granted'; } catch { return false; }
   }
   async function cycle({ request = false } = {}) {
     if (!S.dir) { S.status = 'none'; changed(); return 0; }
@@ -101,7 +105,7 @@ function createSync(opt) {
     for (const d of SUBDIRS) { const c = await pullDir(d, deep); if (d === 'live') live = c; else n += c; }
     if (deep) S.deepAt = now();
     const wasFirst = S.first; S.first = false;
-    if (n) { fixMemberNumbers() && (S.dirty.state = true); commit({ local: false }); opt.onPulled?.(n, wasFirst); } else if (live) opt.onLive?.();
+    if (n) { within(sid, fixMemberNumbers) && (S.dirty.state = true); commit({ local: false }); opt.onPulled?.(n, wasFirst, sid); } else if (live) opt.onLive?.();
     await push();
     S.status = 'ok'; S.error = ''; S.lastAt = now(); S.lastPullCount = n;
     changed();
@@ -113,67 +117,93 @@ function createSync(opt) {
     S.busy = cycle(o).catch(e => { S.status = 'error'; S.error = e.name === 'NotFoundError' ? '共有フォルダが見つかりません（NASの接続を確認してください）' : e.message; changed(); return 0; }).finally(() => { S.busy = null; });
     return S.busy;
   }
-  /* フォルダをつなぐ。すでに別チームのフォルダなら confirmTeam で確認する */
-  async function connect(dir, { confirmNew, confirmOther } = {}) {
-    S.dir = dir;
-    if (!await permission(true)) throw new Error('フォルダへのアクセスが許可されませんでした');
+  /* フォルダをつなぐ。確かめ終わるまでは今のフォルダのまま動かす。別のチームのフォルダには、決してつなぎ替えない（データが混ざるため） */
+  async function connect(dir, { confirmNew } = {}) {
+    if (!await permission(true, dir)) throw new Error('フォルダへのアクセスが許可されませんでした');
     let marker = null;
     try { marker = JSON.parse(await (await (await dir.getFileHandle(MARKER)).getFile()).text()); } catch (e) { if (e.name !== 'NotFoundError') throw new Error('共有フォルダの目印ファイルが読めません: ' + e.message); }
     if (!marker) {
-      if (confirmNew && !await confirmNew(dir.name)) { S.dir = null; return false; }
-      marker = { app: 'TaskClockTeam', teamId: store.settings.teamId || uid('team'), createdAt: new Date().toISOString() };
+      if (confirmNew && !await confirmNew(dir.name)) return false;
+      marker = { app: 'TaskClockTeam', teamId: teamIdOf(sid) || uid('team'), createdAt: new Date().toISOString() };
       await writeJson(dir, MARKER, marker);
-    } else if (store.settings.teamId && store.settings.teamId !== marker.teamId) {
-      if (confirmOther && !await confirmOther(dir.name)) { S.dir = null; return false; }
     }
-    store.settings.teamId = String(marker.teamId || ''); saveSettings();
+    const tid = String(marker.teamId || ''), used = teamList().find(t => t.sid !== sid && t.teamId && t.teamId === tid);
+    if (used) throw Object.assign(new Error(`「${dir.name}」は、すでに「${teamName(used.sid)}」としてつながっています`), { code: 'used' });
+    if (teamIdOf(sid) && teamIdOf(sid) !== tid) throw Object.assign(new Error(`「${dir.name}」は、別のチームの共有フォルダです`), { code: 'other', dir });
+    await S.busy; // 前のフォルダの同期が走っていれば待つ
+    S.dir = dir; patchTeam(sid, { teamId: tid, dirName: dir.name });
     S.seen.clear(); S.first = true;
     markAll();
     S.error = '';
-    await S.busy; // 前のフォルダの同期が走っていれば待つ
     await run();
     if (S.status === 'error') throw new Error(S.error);
     return true;
   }
-  function markAll() { S.dirty.state = true; S.dirty.live = true; for (const r of store.recs.values()) if (r.dev === store.dev) S.dirty.months.add(monthOf(r.startedAt)); }
+  function markAll() { S.dirty.state = true; S.dirty.live = true; for (const r of store.recs.values()) if (mine(r) && r.dev === store.dev) S.dirty.months.add(monthOf(r.startedAt)); }
   const markRecord = r => { S.dirty.months.add(monthOf(r.startedAt)); };
-  return { S, run, connect, permission, markAll, markRecord, statePayload };
+  return { sid, S, run, connect, permission, markAll, markRecord, statePayload, livePayload };
 }
 
 /* ---------- ブラウザでの結線（フォルダの選択・記憶・定期実行） ---------- */
 const canUseDir = () => !!window.showDirectoryPicker && window.isSecureContext;
-const sync = createSync({ onStatus: () => renderSyncChip?.(), onPulled: (n, first) => onPulled(n, first), onLive: () => onLivePulled() });
+const newSync = sid => createSync({ sid, onStatus: () => renderSyncChip?.(), onPulled: (n, first, s) => onPulled(n, first, s), onLive: () => onLivePulled() });
+const sync = newSync(''), syncs = new Map([['', sync]]); // sync は最初のチームの分
+function syncOf(sid) { if (!syncs.has(sid)) syncs.set(sid, newSync(sid)); return syncs.get(sid); }
+const activeSyncs = () => teamList().map(t => syncOf(t.sid));
+const dirKey = sid => sid ? 'dir:' + sid : 'dir';
+/* 全チームを順に同期する（許可を求める画面が重ならないように、1つずつ） */
+async function syncAll(o) { let n = 0; for (const y of activeSyncs()) n += await y.run(o) || 0; return n; }
+function markLive() { activeSyncs().forEach(y => { y.S.dirty.live = true; }); }
 let _pushTimer = null, _loopTimer = null;
-function schedulePush(ms = 3000) { clearTimeout(_pushTimer); _pushTimer = setTimeout(() => sync.run(), ms); }
-function syncUnsaved() { const d = sync.S.dirty; return sync.S.dir && (d.state || d.months.size > 0); }
+function schedulePush(ms = 3000) { clearTimeout(_pushTimer); _pushTimer = setTimeout(() => syncAll(), ms); }
+function syncUnsaved() { return activeSyncs().some(y => y.S.dir && meIn(y.sid) && (y.S.dirty.state || y.S.dirty.months.size > 0)); }
 async function setupSync() {
-  store.onLocalChange = () => { sync.S.dirty.state = true; schedulePush(); };
-  store.onRecordChange = r => { sync.markRecord(r); schedulePush(); };
-  store.onTimerChange = () => { sync.S.dirty.live = true; schedulePush(); };
+  store.onLocalChange = sids => { sids.forEach(s => { syncOf(s).S.dirty.state = true; }); schedulePush(); };
+  store.onRecordChange = r => { syncOf(spOf(r)).markRecord(r); schedulePush(); };
+  store.onTimerChange = () => { markLive(); schedulePush(); };
   // お試しの仮の共有フォルダ。index.html を直接開いた時（file://）は作れないので、フォルダなしで動かす
-  if (DEMO) { try { sync.S.dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('team-demo', { create: true }); } catch { sync.S.dir = null; } }
-  else if (canUseDir()) { try { sync.S.dir = await kvGet('dir') || null; } catch { sync.S.dir = null; } }
-  sync.markAll();
+  for (const y of activeSyncs()) {
+    if (DEMO) { try { y.S.dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('team-demo' + (y.sid && '-' + y.sid), { create: true }); } catch { y.S.dir = null; } }
+    else if (canUseDir()) { try { y.S.dir = await kvGet(dirKey(y.sid)) || null; } catch { y.S.dir = null; } }
+    y.markAll();
+  }
   startSyncLoop();
-  await sync.run();
+  await syncAll();
 }
 function startSyncLoop() {
   clearInterval(_loopTimer);
   const sec = Math.max(15, num(store.settings.syncSec, 60));
   let n = 0;
-  _loopTimer = setInterval(() => { if (++n % Math.max(1, Math.round(300 / sec)) === 0) sync.S.dirty.live = true; sync.run(); }, sec * 1000);
+  _loopTimer = setInterval(() => { if (++n % Math.max(1, Math.round(300 / sec)) === 0) markLive(); syncAll(); }, sec * 1000);
 }
-async function chooseSharedDir() {
+const pickDir = () => {
   if (!canUseDir()) throw new Error('このブラウザではフォルダ共有が使えません。Edge または Chrome で、http://localhost か https のアドレスから開いてください。');
-  const dir = await window.showDirectoryPicker({ id: 'task-clock-team', mode: 'readwrite' });
-  const prev = sync.S.dir;
-  let ok = false;
-  try {
-    ok = await sync.connect(dir, {
-      confirmNew: async name => confirm(`「${name}」はまだチームの共有フォルダになっていません。\nここを新しい共有フォルダとして使いますか？\n\n（すでにチームで使っている場合は、キャンセルして正しいフォルダを選んでください）`),
-      confirmOther: async name => confirm(`「${name}」は、これまでと別のチームの共有フォルダです。\n続けると、この端末のデータが両方のチームで混ざります。本当に切り替えますか？`)
-    });
-  } finally { if (!ok) sync.S.dir = prev; }
-  if (ok) await kvSet('dir', dir);
+  return window.showDirectoryPicker({ id: 'task-clock-team', mode: 'readwrite' });
+};
+const confirmNewDir = async name => confirm(`「${name}」はまだチームの共有フォルダになっていません。\nここを新しい共有フォルダとして使いますか？\n\n（すでにチームで使っている場合は、キャンセルして正しいフォルダを選んでください）`);
+/* 今のチームの共有フォルダを選ぶ・選び直す（場所が変わった時など） */
+async function chooseSharedDir(sid = '') {
+  const dir = await pickDir(), y = syncOf(sid);
+  // まだ誰として使うか決めていない時（はじめての画面）は、選び直したら前のフォルダの中身を捨てる
+  if (!sid && !store.settings.me && store.settings.teamId) { await y.S.busy; y.S.dir = null; store.settings.teamId = ''; await dropTeamData(''); }
+  const ok = await y.connect(dir, { confirmNew: confirmNewDir });
+  if (ok) await kvSet(dirKey(sid), dir);
   return ok ? dir.name : '';
+}
+/* ほかのチームの共有フォルダを足す。まず「見るだけ」でつなぎ、自分を選んだらメンバーになる。戻り値は sid（やめた時は ''） */
+async function addTeamDir(dir = null) {
+  dir = dir || await pickDir();
+  const sid = uid('s'); store.settings.teams.push({ sid, teamId: '', me: '', alias: '', dirName: dir.name, since: now() }); saveSettings();
+  let ok = false;
+  try { ok = await syncOf(sid).connect(dir, { confirmNew: confirmNewDir }); if (ok) await kvSet(dirKey(sid), dir); }
+  finally { if (!ok) await removeTeam(sid); }
+  return ok ? sid : '';
+}
+/* 接続をやめる。この端末の中のそのチームのデータを消す。共有フォルダの中身は残る */
+async function removeTeam(sid) {
+  const y = syncOf(sid), s = store.settings; await y.S.busy; y.S.dir = null;
+  if (sid) { s.teams = s.teams.filter(t => t.sid !== sid); syncs.delete(sid); } else { Object.assign(s, { baseOff: true, me: '', teamId: '', baseAlias: '', baseDirName: '' }); }
+  if (s.curSid === sid) s.curSid = mainSid();
+  saveSettings(); await dropTeamData(sid);
+  await dbTx(['kv'], 'readwrite', tx => { tx.objectStore('kv').delete(dirKey(sid)); });
 }

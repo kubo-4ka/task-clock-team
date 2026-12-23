@@ -218,10 +218,11 @@ async function csvFolder(create = true) {
     if (csvDirH.queryPermission && await csvDirH.queryPermission({ mode: 'readwrite' }) !== 'granted' && await csvDirH.requestPermission({ mode: 'readwrite' }) !== 'granted') throw new Error('CSVのフォルダへの書き込みが許可されませんでした');
     return csvDirH;
   }
-  if (!sync.S.dir) return null;
-  return sync.S.dir.getDirectoryHandle('csv', { create });
+  const d = syncOf(scope()).S.dir; if (!d) return null;
+  return d.getDirectoryHandle('csv', { create });
 }
 async function writeCsvFiles(list) { // list: [[ファイル名, rows]]
+  if (isMulti() && store.settings.csvCustom) { const n = safeName(teamName(scope())); list = list.map(([f, r]) => [`${n}_${f}`, r]); } // 同じフォルダに複数のチームの分を出しても重ならないように
   let dir = null; try { dir = await csvFolder(); } catch (e) { toast(e.message); }
   if (!dir) { list.forEach(([n, rows]) => downloadText(n, csvText(rows), 'text/csv;charset=utf-8')); toast('ダウンロードしました（CSVのフォルダが未設定のため）'); return; }
   for (const [n, rows] of list) { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); try { await w.write(csvText(rows)); await w.close(); } catch (e) { try { await w.abort(); } catch { /* 中断済み */ } throw e; } }

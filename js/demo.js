@@ -1,10 +1,10 @@
 'use strict';
 /* お試しモード（?demo=1）の架空データ。本番とは別の場所に保存し、NASには書かない。
- * ウォーターフォール開発の現場で約1年記録したチーム（今日から逆算して日付を作る）。
+ * ウォーターフォール開発の現場で約1年記録した伊勢チーム（今日から逆算して日付を作る）。ほかの2チームは demo-teams.js。
  * 名前は旧海軍の艦名の付け方にならい、人は山（重巡洋艦）、会社は川（軽巡洋艦）、チームは旧国名（戦艦）の名前。
  * 実在の人物・会社とは関係ありません。
  * 途中参画（赤城・摩耶・鈴谷）、退場（那智→赤城へ引継ぎ）、解散したグループ（第1期 移行タスクフォース）、
- * 兼務（高雄70%・妙高80%・摩耶50%。兼務先の仕事はチーム外）、50%参画のBP（鈴谷：他社案件の分は記録しない）を含む。
+ * 兼務（高雄70%・妙高80%・摩耶50%。高雄・摩耶の兼務先の仕事は、日向・山城チームの記録にする）、50%参画のBP（鈴谷：他社案件の分は記録しない）を含む。
  *
  * 作り方：案件の工程ごとに作業（想定時間つき）を割り当て、1日ずつ「定例・総務・割り込み」を先に置き、
  * 空いた時間で各自が期限の早い作業から進める。実際にかかる時間は工程ごとの事情（要件追加・不具合多発など）で
@@ -30,6 +30,7 @@ function buildDemo() {
   const monthIdx = n => [...Array(13).keys()].filter(i => monthNo(i) === n);
 
   /* ---------- チームの設定・休日 ---------- */
+  Object.assign(store.settings, { teams: [], baseOff: false, mainSid: '', curSid: '' });
   store.settings.me = 'm_taka'; store.settings.viewMode = 'full'; store.settings.seenSince = addDays(nowT, -2); store.settings.idleNotifyMin = 0;
   const hol = [];
   for (const y of [Y - 1, Y]) { ['12-29', '12-30', '12-31'].forEach(d => hol.push({ date: `${y}-${d}`, name: '年末休暇', work: false })); ['01-02', '01-03'].forEach(d => hol.push({ date: `${y + 1}-${d}`, name: '年始休暇', work: false })); }
@@ -382,12 +383,20 @@ function buildDemo() {
     }
   }
 
+  /* 高雄・摩耶が「ほかのチームの仕事」に使っていた時間は、日向・山城チームの記録に置き換える（demo-teams.js） */
+  const busy = { m_taka: new Map(), m_maya: new Map() }, awayT = new Set([mayaOut, fbOut.m_taka[1], ...TK.filter(t => t.rkey === 'other')]), awayId = new Set([...awayT].map(t => t.id));
+  awayT.forEach(t => { t.skip = true; });
+  for (let i = recs.length - 1; i >= 0; i--) if (awayId.has(recs[i].taskId)) {
+    const r = recs[i], k = dateKey(r.startedAt), z = parseDateKey(k), b = busy[r.memberId]; if (!b.has(k)) b.set(k, []);
+    b.get(k).unshift([(r.startedAt - z) / MIN_MS, (r.endedAt - z) / MIN_MS]); recs.splice(i, 1);
+  }
+
   /* ---------- 今の状態を整える ---------- */
   const yest = wdAdd(today, -1);
   for (const t of TK) {
     if (t.fbk && !t.doneAt && MBI[t.assigneeId]?.leftKey < today) t.doneAt = t.lastEnd || at(MBI[t.assigneeId].leftKey, H(18)); // 退場した人の手空き作業は閉じる
     if (t.ev && t.once && !t.doneAt) { if (t.day < today) { if (t.lastEnd) t.doneAt = t.lastEnd; else t.skip = true; } else t.due = (t.day || today) + 'T' + (t.hm || '15:00'); }
-    if (t.rkey) { // 定例：過ぎた月は完了、今月の分は次回の予定（繰り返し）にする
+    if (t.rkey && !t.skip) { // 定例：過ぎた月は完了、今月の分は次回の予定（繰り返し）にする
       if (t.mi < 12 || t.rep === 'monthly') { if (t.lastEnd) t.doneAt = t.lastEnd; else t.skip = true; }
       else {
         const hm = +t.hm.slice(0, 2) * 60 + +t.hm.slice(3, 5); // 今日のこれからの回があれば今日
@@ -445,34 +454,41 @@ function buildDemo() {
   const stp = find('ST計画書', 'm_atag'), bi = find('来期提案書（BI基盤）', 'm_taka');
   if (stp) clash(stp.id, { due: wdAdd(stp.due.slice(0, 10), 3) }, { due: wdAdd(stp.due.slice(0, 10), 1) });
   if (bi) clash(bi.id, { title: '来期提案書（BI基盤・役員会向け）' }, { title: 'BI基盤 提案書（来期）' });
+  buildDemoTeams({ at, dow, wdAdd, wdBack, H, START, D, mk, monthNo, monthOf, today, nowT, nowMin, leave, busy, hol, joinMaya: MBI.m_maya.joinKey });
+  Object.assign(store.settings, demoTeams('m_taka'));
   saveSettings();
 }
 /* 他のメンバーの「今なにをしているか」：今日の最後の記録の続きを計測中として見せる */
-function demoLive() {
+function demoLive() { teamList().forEach(t => within(t.sid, () => demoLiveIn(t.sid))); }
+function demoLiveIn(sid) {
   const t0 = bizDayStartOfKey(todayKey()), h = new Date().getHours();
   for (const m of members()) {
     if (m.id === me()) continue;
     const last = (idx.byMember.get(m.id) || []).filter(r => r.startedAt >= t0).sort((a, b) => b.endedAt - a.endedAt)[0];
     const on = !!last && h >= 9 && h < 20 && now() - last.endedAt < 90 * MIN_MS;
-    store.live.set('demo' + m.id, { memberId: m.id, timer: on ? { taskId: last.taskId, label: getTask(last.taskId)?.title || '', startedAt: last.endedAt } : null, at: now() - 2 * MIN_MS, closed: !on && h >= 18 });
+    store.live.set(sid + '|demo' + m.id, { sp: sid, dev: 'demo' + m.id, memberId: m.id, timer: on ? { taskId: last.taskId, label: getTask(last.taskId)?.title || '', startedAt: last.endedAt } : null, at: now() - 2 * MIN_MS, closed: !on && h >= 18 });
   }
 }
 
 /* ---------- お試しの視点 ---------- */
 /* 開くたびに視点を選ぶ。選ぶと、この端末だけの設定（表示モード・折り畳み・☆・通知の既読・計測）を初期化して開き直す */
 const DEMO_VIEWS = [
-  ['m_taka', 'マネージャ', '高雄', 'チーム全体の俯瞰・負荷・時間外・集計。兼務（チーム70%）で、部の管理業務はチーム外', 'full'],
-  ['m_atag', 'リーダー', '愛宕', '販売管理の責任者。遅れている結合テストの調整、割り込みの判断、各自の記録の確認', 'full'],
+  ['m_taka', 'マネージャ', '高雄', '3チームを兼務（伊勢70%・日向15%・山城15%）。上の切り替えでチームごとの俯瞰・負荷・集計、ホームは全チームの自分の分', 'full'],
+  ['m_atag', 'リーダー', '愛宕', '販売管理の責任者。遅れている結合テストの調整、割り込みの判断、各自の記録の確認。日向チームは「見るだけ」でつないでいる', 'full'],
   ['m_myok', 'サブリーダー', '妙高', '物流連携の責任者。兼務（チーム80%）で、品質保証委員会の仕事はチーム外', 'full'],
   ['m_chok', 'プロパーメンバー', '鳥海', '自社のメンバー。シンプルな画面で ▶ と ■、インプット・成果物・数量の入力', 'simple'],
   ['m_aka', 'BP責任者', '赤城', '天龍ソフトの責任者。会社宛ての仕事を社内で振り分け、自社のメンバーの記録・集計を個人単位で見る（記録・集計は設定 › 表示モード を多機能にすると出ます）', 'simple'],
-  ['m_aoba', 'BPメンバー', '青葉', '天龍ソフトの担当者。自分の仕事に集中する画面', 'simple']
+  ['m_aoba', 'BPメンバー', '青葉', '天龍ソフトの担当者。自分の仕事に集中する画面', 'simple'],
+  ['m_maya', '2チーム兼務', '摩耶', '伊勢50%・日向50%。2つのチームのタスクと記録を1つの画面で扱う', 'simple'],
+  ['m_furu', '3チーム兼務', '古鷹', 'インフラ担当。月・火は伊勢、水～木の午前は日向、木の午後と金は山城（山城ではサブリーダー）', 'full'],
+  ['h_hiei', '2チーム＋チーム外', '比叡', '日向と山城を兼務し、金曜は社内DX推進室。DX推進室の仕事は、どのチームから見てもチーム外', 'simple'],
+  ['h_hagu', '別チームのリーダー', '羽黒', '日向チーム（アジャイル）だけに入っている人。1チームだけなので、切り替えは出ない', 'full']
 ];
 const DEMO_PICKED = NS + '.picked';
 function showDemoPicker(canCancel = false) {
   const el = $('#overlay'); el.hidden = false;
   el.innerHTML = `<div class="onboard panel"><h2>お試し：誰の視点で見ますか？</h2>
-    <p class="muted small">ウォーターフォール開発の現場で約1年記録した、架空のチームのデータです。選ぶと、表示の設定・折り畳みなどを初期化して開きます（データはそのまま）。ヘッダーの「お試し」から、いつでも切り替えられます。</p>
+    <p class="muted small">約1年記録した、架空の3チームのデータです（伊勢：ウォーターフォール開発、日向：アジャイル開発、山城：インフラ・ヘルプデスク。共有フォルダは3つ）。選ぶと、表示の設定・折り畳みなどを初期化して開きます（データはそのまま）。ヘッダーの「お試し」から、いつでも切り替えられます。</p>
     <div class="demo-views">${DEMO_VIEWS.filter(v => getMember(v[0])).map(([id, role, name, sub, mode]) => `<button class="demo-view" data-demo-view="${id}"><b>${esc(role)}</b><span>${esc(name)}さん・${mode === 'full' ? '多機能' : 'シンプル'}表示</span><small>${esc(sub)}</small></button>`).join('')}</div>
     <div class="row-gap mt">${canCancel ? '<button class="btn ghost" id="demoCancel">やめる</button>' : ''}<button class="btn ghost small" data-act="demo-reset">データも作り直す</button><a href="${esc(location.pathname)}" class="small">お試しを終わる</a></div></div>`;
   $$('[data-demo-view]', el).forEach(b => { b.onclick = () => demoPick(b.dataset.demoView); });
@@ -481,9 +497,10 @@ function showDemoPicker(canCancel = false) {
 async function demoPick(id) {
   if (store.timer.running) stopTimer({ discard: true }); // お試しの計測は残さない
   const v = DEMO_VIEWS.find(x => x[0] === id), today = todayKey(), lim = addDaysKey(today, 3);
-  const s = { ...structuredClone(LOCAL_DEFAULTS), me: id, viewMode: v[4], seenSince: now() - 2 * DAY_MS, idleNotifyMin: 0 };
+  const s = { ...structuredClone(LOCAL_DEFAULTS), ...demoTeams(id), viewMode: v[4], seenSince: now() - 2 * DAY_MS, idleNotifyMin: 0 };
   // 今日やること：期限が近いもの。なければ期限の早い順に3件まで（☆は端末ごとの印）
-  const mine = openTasks().filter(t => t.assigneeId === id && !['later', 'calendar', 'waiting', 'inbox'].includes(t.state) && (t.start || '') <= today).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1);
+  const ids = Object.values(DEMO_JOIN[id] || { '': id }).filter(Boolean);
+  const mine = [...store.ents.task.values()].filter(t => !t.del && !t.doneAt && !t.outside && ids.includes(t.assigneeId) && !['later', 'calendar', 'waiting', 'inbox'].includes(t.state) && (t.start || '') <= today).sort((a, b) => (a.due || '9') < (b.due || '9') ? -1 : 1);
   const soon = mine.filter(t => t.due && t.due.slice(0, 10) <= lim);
   s.today = Object.fromEntries((soon.length ? soon : mine.slice(0, 3)).map(t => [t.id, today]));
   commit(); await flush(); // 保存の途中で開き直すとデータが失われ、作り直しでマネージャの視点に戻ってしまう
@@ -495,9 +512,9 @@ async function demoPick(id) {
 }
 /* 自分も、今日の最後の記録の続きを計測中にしておく */
 function demoMyTimer() {
-  if (store.timer.running || !me()) return;
+  if (store.timer.running || !hasMe()) return;
   const t0 = bizDayStartOfKey(todayKey()), h = new Date().getHours();
-  const last = (idx.byMember.get(me()) || []).filter(r => r.startedAt >= t0).sort((a, b) => b.endedAt - a.endedAt)[0];
+  const last = recsOfMember('*').filter(r => r.startedAt >= t0).sort((a, b) => b.endedAt - a.endedAt)[0];
   if (!last || h < 9 || h >= 20 || now() - last.endedAt > 90 * MIN_MS) return;
   const t = getTask(last.taskId);
   store.timer = { running: true, startedAt: last.endedAt, taskId: t ? t.id : '', levels: t ? levelsForTask(t) : last.levels, tags: last.tags, note: '', resume: null };

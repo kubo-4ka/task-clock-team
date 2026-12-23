@@ -4,9 +4,9 @@
 /* その業務日の勤務状況 */
 function workSession(recs = null) {
   const s = store.settings, key = todayKey(), d0 = bizDayStartOfKey(key);
-  const list = (recs || recordsInRange(d0, d0 + DAY_MS - 1, { member: me() })).slice().sort((a, b) => a.startedAt - b.startedAt);
+  const list = (recs || recordsInRange(d0, d0 + DAY_MS - 1, { member: '*' })).slice().sort((a, b) => a.startedAt - b.startedAt);
   let planned = null;
-  if (memberCapOn(getMember(me()) || { daysOff: [], capMin: 0 }, key) > 0) { planned = parseDateKey(key) + minutesFromHHMM(s.workStart, 540) * MIN_MS; if (planned < d0) planned += DAY_MS; }
+  if (eachMine(x => getMember(x.me) ? memberCapOn(getMember(x.me), key) : 0).some(v => v > 0)) { planned = parseDateKey(key) + minutesFromHHMM(s.workStart, 540) * MIN_MS; if (planned < d0) planned += DAY_MS; }
   const fixed = s.workStartMode === 'fixed' ? planned : null, first = list.length ? list[0].startedAt : null;
   const start = fixed != null ? Math.min(fixed, first ?? Infinity) : first;
   const lastEnd = list.length ? Math.max(...list.map(r => r.endedAt)) : null;
@@ -29,22 +29,23 @@ async function osNotify(title, body, tag) {
   try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.showNotification(title, opt); else new Notification(title, opt); } catch { /* 出せなくても動作に支障なし */ }
 }
 function notifyUser(title, body, { tag = 'tct', action = null } = {}) { toast(`${title}${body ? ' — ' + body : ''}`, action, 9000); osNotify(title, body, tag); }
-const goAct = (team, cat = '') => ({ label: '見る', fn: () => { ui.teamTab = team; ui.issueCat = cat; setView('team'); } });
+const goAct = (team, cat = '', sid = viewSid()) => ({ label: '見る', fn: () => { setViewTeam(sid); ui.teamTab = team; ui.issueCat = cat; setView('team'); } });
+const allConflicts = () => eachMine(listConflicts);
 
 /* 他の人の更新を取り込んだ直後 */
 let _lastNoticeKeys = null, _lastConflicts = 0;
-function primeNotices() { _lastNoticeKeys = new Set(myNotices().map(n => n.k)); _lastConflicts = listConflicts().length; }
-function onPulled(n, first) {
-  const ns = myNotices(), fresh = _lastNoticeKeys ? ns.filter(x => !_lastNoticeKeys.has(x.k)) : [], cf = listConflicts().length;
+function primeNotices() { _lastNoticeKeys = new Set(myNotices().map(n => n.k)); _lastConflicts = allConflicts().length; }
+function onPulled(n, first, sid) {
+  const ns = myNotices(), fresh = _lastNoticeKeys ? ns.filter(x => !_lastNoticeKeys.has(x.k)) : [], cf = allConflicts().length;
   if (fresh.length) notifyUser(fresh.length === 1 ? 'チームからのお知らせ' : `チームからのお知らせ ${fresh.length}件`, fresh[0].text, { tag: 'assign', action: { label: '見る', fn: () => setView('home') } });
-  else if (cf > _lastConflicts) notifyUser(`更新の競合が ${cf}件 あります`, 'どちらを採用するか選んでください', { tag: 'conflict', action: goAct('conflicts') });
-  else if (!first && n) toast(`チームの更新を取り込みました（${n}件）`, null, 2000);
+  else if (cf > _lastConflicts) notifyUser(`更新の競合が ${cf}件 あります`, 'どちらを採用するか選んでください', { tag: 'conflict', action: goAct('conflicts', '', sid) });
+  else if (!first && n) toast(`${isMulti() ? teamName(sid) : 'チーム'}の更新を取り込みました（${n}件）`, null, 2000);
   _lastNoticeKeys = new Set(ns.map(x => x.k)); _lastConflicts = cf;
 }
 function onLivePulled() { if (ui.view === 'team') renderTeam(); }
 
 function checkNotifications() {
-  if (!me()) return;
+  if (!hasMe()) return;
   const s = store.settings, mk = s.notifyMarks, t = now(); let changed = false;
 
   // 1) 計測中の経過・想定時間の超過
@@ -73,7 +74,7 @@ function checkNotifications() {
   const lead = num(s.remindBeforeMin);
   if (lead > 0) {
     mk.reminded = Array.isArray(mk.reminded) ? mk.reminded : [];
-    for (const task of openTasks()) {
+    for (const task of allOpenTasks()) {
       if (!isMine(task) || task.due.length <= 10) continue;
       const at = parseLocalDateTime(task.due), stage = t > at + 10 * MIN_MS ? '' : t >= at ? 'start' : t >= at - lead * MIN_MS ? 'pre' : '', key = `${task.id}:${task.due}:${stage}`;
       if (!stage || mk.reminded.includes(key)) continue;
@@ -84,11 +85,11 @@ function checkNotifications() {
   }
   // 4) 新しく起きた緊急の問題。管理者はチーム全体、メンバーは自分の分
   if (s.alertEnabled) {
-    const list = (isManager() ? visibleAlerts() : myAlerts()).filter(a => a.sev === 'critical' && !isSnoozed(a)), ids = list.map(a => a.id);
+    const own = myAlerts(), list = eachMine(x => isManager() ? visibleAlerts() : own.filter(a => a.sp === x.sid)).filter(a => a.sev === 'critical' && !isSnoozed(a)), ids = list.map(a => a.id);
     const fresh = Array.isArray(s.knownAlerts) ? list.filter(a => !s.knownAlerts.includes(a.id)) : [];
     if (CRDT.key(ids) !== CRDT.key(s.knownAlerts)) { s.knownAlerts = ids; changed = true; }
-    if (fresh.length) { s.lastAlertAt = t; changed = true; notifyUser(`新しい問題 ${fresh.length}件`, fresh.slice(0, 3).map(a => `${a.title}：${a.label}`).join(' / '), { tag: 'alert', action: goAct('issues') }); }
-    else if (t - num(s.lastAlertAt) >= num(s.alertIntervalMinutes, 120) * MIN_MS) { s.lastAlertAt = t; changed = true; if (list.length) notifyUser(`対応が必要な問題 ${list.length}件`, list.slice(0, 3).map(a => `${a.title}：${a.label}`).join(' / '), { tag: 'alert', action: goAct('issues') }); }
+    if (fresh.length) { s.lastAlertAt = t; changed = true; notifyUser(`新しい問題 ${fresh.length}件`, fresh.slice(0, 3).map(a => `${a.title}：${a.label}`).join(' / '), { tag: 'alert', action: goAct('issues', '', fresh[0].sp) }); }
+    else if (t - num(s.lastAlertAt) >= num(s.alertIntervalMinutes, 120) * MIN_MS) { s.lastAlertAt = t; changed = true; if (list.length) notifyUser(`対応が必要な問題 ${list.length}件`, list.slice(0, 3).map(a => `${a.title}：${a.label}`).join(' / '), { tag: 'alert', action: goAct('issues', '', list[0].sp) }); }
   }
   if (changed) saveSettings();
 }

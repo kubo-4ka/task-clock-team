@@ -53,7 +53,8 @@ function buildTree(recs, axis) {
 }
 const sortedKids = n => [...n.kids.values()].sort((a, b) => b.sec - a.sec);
 
-function renderReport() {
+function renderReport() { ui.own = false; within(viewSid(), renderReportIn); }
+function renderReportIn() {
   const [from, to, label] = periodRange($('#rPeriod').value), F = reportFilter(from, to), axis = $('#rAxis').value, unit = $('#rUnit').value;
   if (store.settings.durUnit !== unit) { store.settings.durUnit = unit; saveSettings(); }
   const recs = recordsInRange(from, to).filter(F.rec), sec = recs.reduce((a, r) => a + r.durationSec, 0);

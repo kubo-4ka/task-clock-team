@@ -586,3 +586,19 @@ body.compact .stat-row { gap: 8px; margin-bottom: 8px; }
 .rec-year > summary::before { content: '▸'; color: var(--muted); margin-right: 6px; display: inline-block; transition: transform .15s; }
 .rec-year[open] > summary::before { transform: rotate(90deg); }
 .rec-year > summary strong { flex: 1; }
+
+/* ---------- 複数のチーム ---------- */
+.team-bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px 0; }
+.team-bar[hidden] { display: none; }
+.team-bar .seg { flex-wrap: nowrap; overflow-x: auto; }
+.team-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--pc, var(--accent)); margin-right: 6px; }
+.chip.team-tag { color: var(--text); border-color: var(--pc, var(--line)); }
+.team-rows { display: grid; gap: 10px; margin: 8px 0; }
+.team-row { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 6px; }
+.dlg header[data-team]:not([data-team=""])::after { content: attr(data-team); order: 1; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; margin-left: auto; white-space: nowrap; }
+.dlg header[data-team]:not([data-team=""]) [data-close] { order: 2; margin-left: 8px; }
+form.ro .dlg-body { pointer-events: none; opacity: .85; }
+form.ro footer button:not([data-close]) { display: none; }
+.capture select[name=team] { max-width: 9em; }
+.rec-path .team-tag { margin-right: 6px; }
+@media (max-width: 640px) { .team-bar { padding: 6px 12px 0; } .team-bar > .muted { display: none; } }

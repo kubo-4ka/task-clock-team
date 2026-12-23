@@ -180,6 +180,9 @@ table.grid tr.grp-top td { border-top: 2px solid var(--line); }
 .standup-card h4 { margin: 10px 0 4px; font-size: 13px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .su-list { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: 13px; }
 .su-list .link { text-align: left; }
+#doneRow { min-height: 38px; } #doneDateField { display: flex; flex-direction: row; align-items: center; gap: 8px; margin-left: 8px; white-space: nowrap; } #doneDateField input { width: auto; }
+.su-fold > summary { margin: 4px 0 2px; font-weight: 600; }
+.su-fold > .su-list { margin-left: 12px; }
 
 .member-sec { margin: 14px 0 6px; font-size: 14px; }
 

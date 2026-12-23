@@ -5,7 +5,8 @@ const agoText = at => { const m = (now() - at) / MIN_MS; return m < 2 ? 'たっ�
 const visibleAlerts = () => teamAlerts().filter(a => !isSnoozed(a) && !a.outside);
 const alertsOfUnit = (u, list) => list.filter(a => u.type === 'member' ? a.memberId === u.id || (a.taskId && getTask(a.taskId)?.assigneeId === u.id) : a.groupId === u.id || (a.taskId && bpGroupsOf(getTask(a.taskId)?.assigneeId).includes(u.id)));
 
-function renderTeam() {
+function renderTeam() { ui.own = false; within(viewSid(), renderTeamIn); }
+function renderTeamIn() {
   const cf = listConflicts().filter(c => !store.settings.heldConflicts[c.key]).length, al = visibleAlerts().filter(a => a.sev === 'critical').length;
   $$('#teamTabs button').forEach(b => {
     b.classList.toggle('active', b.dataset.team === ui.teamTab);
@@ -17,6 +18,7 @@ function renderTeam() {
 /* ================= 朝会 =================
  * 日次の定例用：人（他社のBPは会社）ごとに「前の勤務日にやったこと」「今日やること」「詰まり」を並べる。
  * ☆（今日やる）は各自のPCごとなので、今日やることは 今日の予定・期限が近いもの・前日の続き から出す */
+const suClosed = new Set(); // 折り畳んだ見出し（この画面を開いている間だけ）
 function renderStandup() {
   const today = todayKey(), prevWd = k => { k = addDaysKey(k, -1); for (let i = 0; i < 30 && !isWorkday(k); i++) k = addDaysKey(k, -1); return k; };
   const prev = prevWd(today), soon = addWorkdays(today, 1);
@@ -27,6 +29,8 @@ function renderStandup() {
   const all = recordsInRange(bizDayStartOfKey(addDaysKey(today, -21)), bizDayStartOfKey(today) - 1, { includeRunning: false });
   const off = members().filter(m => m.daysOff.includes(today) && !maskBp(m.id) && (!grp || inGroup(m.id, grp))).map(m => m.name);
   const li = (t, extra = '') => `<li><button class="link" data-act="edit-task" data-id="${esc(t.id)}">${esc(taskTitle(t))}</button>${extra}</li>`;
+  /* 前回の実績は「時間」と「完了」に分けて折り畳める。開閉は描き直しても保つ */
+  const fold = (u, kind, label, items) => { const k = `${u.id}:${kind}`; return `<details class="su-fold" data-fold="${esc(k)}" ${suClosed.has(k) ? '' : 'open'}><summary>${label}</summary><ul class="su-list">${items.join('')}</ul></details>`; };
   const cards = units.map(u => {
     const ids = new Set(unitMembers(u)), mine = all.filter(r => ids.has(r.memberId));
     /* 前回＝その人が最後に記録した勤務日（兼務先の日・休みの日はとばす）。記録がなければチームの前の勤務日 */
@@ -35,7 +39,7 @@ function renderStandup() {
     const day = mine.filter(r => r.startedAt >= p0 && r.startedAt < p1), ys = day.filter(r => !isOutsideRec(r));
     const teamSec = ys.reduce((a, r) => a + r.durationSec, 0), outSec = day.filter(isOutsideRec).reduce((a, r) => a + r.durationSec, 0);
     const by = new Map(); for (const r of ys) { const k = r.taskId || levelsOf(r).filter(Boolean).join(' › '); by.set(k, (by.get(k) || 0) + r.durationSec); }
-    const tops = [...by].sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const sorted = [...by].sort((a, b) => b[1] - a[1]), tops = sorted.slice(0, 5), rest = sorted.slice(5);
     const taskIn = t => u.type === 'member' ? t.assigneeId === u.id || (t.groupOk && inGroup(u.id, t.groupId)) : t.groupId === u.id || ids.has(t.assigneeId);
     const doneY = tasks().filter(t => t.doneAt >= p0 && t.doneAt < p1 && taskIn(t) && !t.outside);
     const open = openTasks().filter(t => taskIn(t) && !t.outside), yIds = new Set(ys.map(r => r.taskId));
@@ -51,7 +55,8 @@ function renderStandup() {
     return `<article class="panel standup-card ${isOff ? 'archived' : ''}"><div class="panel-head"><h3>${esc(u.name)}</h3><span class="muted small">${esc(u.sub || '')}</span></div>
       <div class="task-meta">${isOff ? '<span class="chip danger">本日休暇</span>' : ''}${held.length ? `<span class="chip" title="担当している未完了のタスク（予定・定例を除く）">持ちタスク ${held.length}件${heldMin ? `・残り ${fmtMin(heldMin)}` : ''}</span>` : '<span class="chip warn" title="予定・定例以外に担当している未完了のタスクがありません">持ちタスクなし</span>'}${pct < 100 ? `<span class="chip outside" title="チームに関わる割合">兼務 チーム${pct}%</span>` : ''}${u.load ? `<span class="chip ${u.load.status === 'over' || u.load.status === 'short' ? 'danger' : u.load.status === 'under' ? 'warn' : ''}">負荷 ${u.load.pct}%</span>` : ''}${lv ? `<span class="chip ok"><span class="live-dot"></span>計測中：${esc(lv.label || '作業中')}</span>` : ''}</div>
       <h4>前回（${fmtDay(pk)}）<span class="muted small">${teamSec ? `チーム ${fmtDur(teamSec)}` : '記録なし'}${outSec ? `／チーム外 ${fmtDur(outSec)}（チーム ${share}%）` : ''}</span></h4>
-      <ul class="su-list">${tops.map(([k, sec]) => { const t = getTask(k); return t ? li(t, ` <span class="muted small">${fmtDur(sec)}</span>`) : `<li>${esc(k)} <span class="muted small">${fmtDur(sec)}</span></li>`; }).join('')}${doneY.map(t => li(t, ' <span class="chip ok">✓ 完了</span>')).join('')}</ul>
+      ${tops.length ? fold(u, 'time', `時間（${by.size}件・${fmtDur(teamSec)}）`, [...tops.map(([k, sec]) => { const t = getTask(k); return t ? li(t, ` <span class="muted small">${fmtDur(sec)}</span>`) : `<li>${esc(k)} <span class="muted small">${fmtDur(sec)}</span></li>`; }), ...(rest.length ? [`<li class="muted">ほか ${rest.length}件 <span class="small">${fmtDur(rest.reduce((a, x) => a + x[1], 0))}</span></li>`] : [])]) : ''}
+      ${doneY.length ? fold(u, 'done', `✓ 完了（${doneY.length}件）`, doneY.map(t => li(t))) : ''}
       <h4>今日</h4><ul class="su-list">${plan.length ? plan.map(t => li(t, ` <span class="muted small">${t.state === 'calendar' ? '📅 ' + esc(fmtDue(t.due)) : t.due ? '期限 ' + esc(fmtDue(t.due)) : '前回の続き'}${t.progress ? `・${num(t.progress)}%` : ''}</span>`)).join('') : '<li class="muted">期限が近いもの・予定はありません</li>'}
       ${outToday.map(t => `<li class="muted">🔒 ${esc(fmtDue(t.due).replace(/^.*?(\d+:\d+)$/, '$1'))} ${esc(outsideHidden(t) ? OUTSIDE_LABEL : t.title)}（チーム外）</li>`).join('')}</ul>
       ${stuck.length ? `<h4 class="danger-text">⛔ 詰まり・回答待ち</h4><ul class="su-list">${stuck.map(t => li(t, ` <span class="muted small">${esc(t.issue ? `${t.issue.kind}：${t.issue.text}` : 'Waiting（回答待ち）')}</span>`)).join('')}</ul>` : ''}</article>`;
@@ -59,6 +64,7 @@ function renderStandup() {
   const gs = groups().filter(g => members().some(m => m.groups.includes(g.id)));
   setHtml($('#teamBody'), `<div class="toolbar"><label>グループ <select data-act-change="standup-group"><option value="">全員</option>${options(gs.map(g => [g.id, g.name]), grp)}</select></label><span class="muted small">前回＝その人が最後にチームの記録をつけた勤務日（兼務先の日はとばします）。今日やることは、今日の予定・期限が ${fmtDay(soon)} までのもの・前回の続きです。</span></div>
     ${off.length ? `<p class="small">本日休暇：${esc(off.join('、'))}</p>` : ''}<div class="project-grid standup-grid">${cards.join('') || '<div class="empty">メンバーがいません</div>'}</div>`);
+  $$('#teamBody .su-fold').forEach(d => { d.ontoggle = () => d.open ? suClosed.delete(d.dataset.fold) : suClosed.add(d.dataset.fold); });
   const sel = $('#teamBody [data-act-change="standup-group"]'); if (sel) sel.onchange = () => { ui.standupGroup = sel.value; renderTeam(); };
 }
 
@@ -254,12 +260,12 @@ function renderHistory() {
     for (const d of t.dueLog) if (d.at > from) ev.push({ at: d.at, by: d.by, icon: '📅', text: `「${taskTitle(t)}」の期日 ${fmtDue(d.from)} → ${d.to ? fmtDue(d.to) : 'なし'}${d.reason ? `（${d.reason}）` : ''}` });
     if (t.issue?.at > from) ev.push({ at: t.issue.at, by: t.issue.by, icon: '⛔', text: outsideHidden(t) ? `「${OUTSIDE_LABEL}」${t.issue.kind}` : `「${t.title}」${t.issue.kind}：${t.issue.text}` });
   }
-  for (const r of store.recs.values()) if (r.proxyBy && r.updatedAt > from) ev.push({ at: r.updatedAt, by: r.proxyBy, icon: '✍', text: `${personLabel(r.memberId)}さんの実績を代理で${r.del ? '削除' : '入力・修正'}（${fmtDay(r.startedAt)} ${fmtTime(r.startedAt)}–${fmtTime(r.endedAt)}）` });
+  for (const r of store.recs.values()) if (spOf(r) === scope() && r.proxyBy && r.updatedAt > from) ev.push({ at: r.updatedAt, by: r.proxyBy, icon: '✍', text: `${personLabel(r.memberId)}さんの実績を代理で${r.del ? '削除' : '入力・修正'}（${fmtDay(r.startedAt)} ${fmtTime(r.startedAt)}–${fmtTime(r.endedAt)}）` });
   ev.sort((a, b) => b.at - a.at);
   const ds = listEnt('decision').filter(d => d.at > addDays(now(), -28));
   const intSec = recordsInRange(addDays(now(), -28), now(), { team: true }).filter(r => r.tags.includes(INTERRUPT_TAG) || store.ents.task.get(r.taskId)?.interrupt).reduce((a, r) => a + r.durationSec, 0);
   const byDay = new Map(); ev.slice(0, 150).forEach(e => { const k = dateKey(e.at); if (!byDay.has(k)) byDay.set(k, []); byDay.get(k).push(e); });
-  const trash = isManager() ? ['task', 'project', 'member', 'group'].flatMap(type => [...store.ents[type].values()].filter(e => e.del && e.m?.d?.del).map(e => ({ type, e, at: e.m.d.del[2], by: e.m.d.del[3] }))).sort((a, b) => b.at - a.at).slice(0, 40) : [];
+  const trash = isManager() ? ['task', 'project', 'member', 'group'].flatMap(type => [...store.ents[type].values()].filter(e => spOf(e) === scope() && e.del && e.m?.d?.del).map(e => ({ type, e, at: e.m.d.del[2], by: e.m.d.del[3] }))).sort((a, b) => b.at - a.at).slice(0, 40) : [];
   const TL = { task: 'タスク', project: '案件', member: 'メンバー', group: 'グループ' };
   const trashHtml = trash.length ? `<details class="panel mb"><summary><h2>🗑 削除したもの（${trash.length}）</h2><span class="muted small">誤って消したものは、ここから元に戻せます（サブリーダー以上）</span></summary>${trash.map(x => `<div class="hist-row"><span class="muted small">${fmtDay(x.at)} ${fmtTime(x.at)}</span><span class="chip">${TL[x.type]}</span><span>${esc(x.e.title || x.e.name || '')} <span class="muted small">${esc(x.by ? personLabel(x.by) : '')}が削除</span></span><button class="mini-btn" data-act="restore-ent" data-type="${x.type}" data-id="${esc(x.e.id)}">元に戻す</button></div>`).join('')}</details>` : '';
   setHtml($('#teamBody'), `${trashHtml}<div class="stat-row">${stat('割り込みの調整', ds.length + '件', '直近4週間')}${stat('無理を承知の割当', ds.filter(d => d.overAccepted).length + '件', '直近4週間', ds.some(d => d.overAccepted) ? 'warn' : '')}${stat('割り込みに使った時間', fmtDur(intSec), '直近4週間')}</div>

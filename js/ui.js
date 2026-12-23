@@ -1,7 +1,7 @@
 'use strict';
 /* 画面：共通部品・計測バー・ホーム・タスク・案件・記録 */
 
-const ui = { view: 'home', taskState: 'today', lastStopped: null, installPrompt: null, openGroups: null, teamTab: 'overview', issueCat: '', conflictHeld: false };
+const ui = { view: 'home', taskState: 'today', lastStopped: null, installPrompt: null, openGroups: null, teamTab: 'overview', issueCat: '', conflictHeld: false, own: true };
 const ACTIONS = {}; // data-act="名前" を押した時の処理
 
 const STATE_HELP = {
@@ -95,10 +95,10 @@ function parseCapture(text) {
 function startForTask(id) {
   if (store.timer.running && store.timer.taskId === id) { doStop(); return; }
   if (store.timer.running) stopTimer();
-  const t = getTask(id);
+  const t = getTask(id); if (t && !canWriteTo(spOf(t))) return;
   startTimer({ taskId: id });
   // 着手したら Inbox・中断から Next へ。グループ宛てなら自分の担当にする
-  if (t && isMyGroupTask(t) && !t.outside && !t.groupOk) updateTask(id, { assigneeId: me() }); // グループ共有のチーム外タスクは担当を決めない
+  if (t && isMyGroupTask(t) && !t.outside && !t.groupOk) updateTask(id, { assigneeId: meIn(spOf(t)) }); // グループ共有のチーム外タスクは担当を決めない
   if (t && isMine(t) && ['inbox', 'later'].includes(t.state)) updateTask(id, { state: 'next' });
   reopenDay(); commit();
   toast(`計測開始: ${t ? t.title : ''}`);
@@ -116,7 +116,7 @@ function interrupt() {
   startTimer({ levels: [INTERRUPT_TAG, '割り込み対応'], tags: [INTERRUPT_TAG], resume }); commit();
   toast('割り込みを計測中。「終了して戻る」で元の作業を再開します', { label: '内容を割当', fn: () => timerMenuAct('assign') });
 }
-async function doStop({ complete = false } = {}) {
+async function doStop({ complete = false, at = 0 } = {}) {
   if (!store.timer.running) return;
   const tm = { ...store.timer };
   let endAt = now();
@@ -128,19 +128,19 @@ async function doStop({ complete = false } = {}) {
   }
   const res = stopTimer({ endAt });
   commit();
-  if (complete && tm.taskId) await completeTask(tm.taskId, { quiet: true });
+  if (complete && tm.taskId) await completeTask(tm.taskId, { quiet: true, at });
   ui.lastStopped = { taskId: tm.taskId, levels: tm.levels, tags: tm.tags };
   if (res?.resume) {
     startTimer(res.resume); commit();
     toast('割り込みを記録し、元の作業の計測を再開しました', res.rec && !res.rec.taskId ? { label: '割り込みに割当', fn: () => assignRecord(res.rec.id) } : null);
   } else if (res?.rec && !res.rec.taskId) toast(`${fmtDur(res.rec.durationSec)} を記録（未割当）`, { label: 'タスクを割当', fn: () => assignRecord(res.rec.id) });
-  else if (res?.rec) { toast(`${fmtDur(res.rec.durationSec)} を記録しました${complete ? '・タスク完了' : ''}`); if (!complete) await askRecordQty(res.rec); }
+  else if (res?.rec) { toast(`${fmtDur(res.rec.durationSec)} を記録しました${complete && getTask(tm.taskId)?.doneAt ? '・タスク完了' : ''}`); if (!complete) await askRecordQty(res.rec); }
   else if (res?.tooShort) toast(`${fmtSec(res.minSec)}未満のため記録しませんでした（設定で変更可）`);
 }
 /* 完了。数量があれば実績の数を聞く（生産性の集計に必要） */
-async function completeTask(id, { quiet = false } = {}) {
+async function completeTask(id, { quiet = false, at = 0 } = {}) {
   const t = getTask(id); if (!t) return;
-  const f = { doneAt: now() };
+  const f = { doneAt: at || now() };
   const ask = t.quants.filter(q => q.unit);
   if (ask.length) {
     const r = await promptDialog({ title: '完了した数量', text: `「${t.title}」の最終的な実績の数です。記録ごとに入れた数の累計を入れてあります。違っていれば直してください（生産性の集計に使います）。`, fields: ask.map((q, i) => ({ name: 'q' + i, label: `${q.unit}（予定 ${fmtQty(num(q.plan))}${qtyCum(t, q) ? `・記録の累計 ${fmtQty(qtyCum(t, q))}` : ''}）`, type: 'number', value: num(q.done) || qtyCum(t, q) || q.plan || '' })), ok: '完了にする', alt: '数量なしで完了' });
@@ -154,13 +154,15 @@ async function completeTask(id, { quiet = false } = {}) {
 function toggleDone(id) {
   const t = getTask(id); if (!t) return;
   if (t.doneAt) { updateTask(id, { doneAt: 0 }); commit(); return; }
-  if (store.timer.running && store.timer.taskId === id) doStop({ complete: true }); else completeTask(id);
+  finishTask(id);
 }
+/* 完了にする。計測中のタスクなら、計測を止めて記録してから。at を渡すとその日時を完了日にする */
+const finishTask = (id, at = 0) => store.timer.running && store.timer.taskId === id ? doStop({ complete: true, at }) : completeTask(id, { at });
 async function reportIssue(id) {
   const t = getTask(id); if (!t) return;
   if (t.issue) { updateTask(id, { issue: null }); commit(); toast('詰まりを解消しました'); return; }
   const r = await promptDialog({ title: '⛔ 詰まっていることを知らせる', text: `「${t.title}」— チームの俯瞰画面にすぐ出ます。`, fields: [{ name: 'kind', label: '種類', options: ISSUE_KINDS }, { name: 'text', label: '内容', placeholder: '誰の何を待っているか・困っていること' }], ok: '知らせる' });
-  if (r) { updateTask(id, { issue: { kind: r.kind, text: r.text, at: now(), by: me() } }); commit(); toast('チームに共有しました'); }
+  if (r) { updateTask(id, { issue: { kind: r.kind, text: r.text, at: now(), by: meIn(spOf(t)) } }); commit(); toast('チームに共有しました'); }
 }
 async function timerMenuAct(act) {
   $('#timerMenu').hidden = true;
@@ -178,7 +180,7 @@ async function timerMenuAct(act) {
   } else if (act === 'cancel' && confirm('この計測を記録せずに破棄しますか？')) { stopTimer({ discard: true }); commit(); toast('計測を取り消しました'); }
 }
 /* 同じ人の別のPC（自席と自宅など）で計測中のもの。閉じたPCで止め忘れた計測も、開いた時に記録されるので知らせる */
-const otherPcTimer = () => [...store.live.entries()].map(([dev, l]) => ({ dev, ...l })).find(l => l.dev !== store.dev && l.memberId === me() && l.timer && now() - l.timer.startedAt < DAY_MS);
+const otherPcTimer = () => [...store.live.values()].find(l => l.dev !== store.dev && isMe(l.memberId) && l.timer && now() - l.timer.startedAt < DAY_MS);
 function renderTimerBar() {
   const tm = store.timer, bar = $('#timerBar'), running = tm.running;
   const isInt = running && (tm.resume || (tm.tags.includes(INTERRUPT_TAG) && !tm.taskId));
@@ -194,7 +196,7 @@ function renderTimerBar() {
   }
   const t = getTask(tm.taskId), lv = t ? levelsForTask(t) : tm.levels;
   $('#timerPath').textContent = timerName();
-  const sub = [t ? lv.slice(0, 2).filter(Boolean).join(' › ') : '未割当 — 「…」から後でタスクを割り当てできます', `${fmtTime(tm.startedAt)}～`];
+  const sub = [t ? [isMulti() && teamName(spOf(t)), ...lv.slice(0, 2)].filter(Boolean).join(' › ') : '未割当 — 「…」から後でタスクを割り当てできます', `${fmtTime(tm.startedAt)}～`];
   const op = otherPcTimer(); if (op) sub.unshift(`⚠ 別のPCでも「${op.timer.label || '作業'}」を計測中（時間が二重に記録されます）`);
   if (t && estMinOf(t)) sub.push(`想定 ${fmtMin(estMinOf(t))} / 累計 ${fmtDur(taskActualSec(t.id))}`);
   if (tm.note) sub.push('📝 ' + tm.note);
@@ -218,7 +220,7 @@ function taskCard(t, { stateSelect = false, showWho = false } = {}) {
   if (outsideHidden(t)) return `<article class="task outside-hidden ${t.doneAt ? 'done' : ''}"><span class="task-check" aria-hidden="true">${t.doneAt ? '✓' : ''}</span><div class="task-body"><div class="task-title muted">${OUTSIDE_LABEL}</div><div class="task-meta"><span class="chip outside">チーム外</span><span class="chip who">👤 ${esc(assigneeLabel(t))}</span></div></div></article>`;
   const running = store.timer.running && store.timer.taskId === t.id;
   const alerts = taskAlerts(t).filter(a => a.sev !== 'info');
-  const chips = [];
+  const chips = [teamMark(t)];
   if (t.outside) chips.push('<span class="chip outside" title="チームの集計・負荷に含めません">チーム外</span>');
   if (t.interrupt) chips.push('<span class="chip warn">⚡割り込み</span>');
   if (t.priority === 'high') chips.push('<span class="chip danger">優先 高</span>');
@@ -254,12 +256,12 @@ ACTIONS.stop = () => doStop();
 ACTIONS.done = (el, id) => toggleDone(id);
 ACTIONS.today = (el, id) => { setToday(id, !isToday(getTask(id))); renderAll(); };
 ACTIONS.issue = (el, id) => reportIssue(id);
-ACTIONS.take = (el, id) => { updateTask(id, { assigneeId: me(), state: getTask(id).state === 'inbox' ? 'next' : getTask(id).state }); commit(); toast('自分の担当にしました'); };
+ACTIONS.take = (el, id) => { updateTask(id, { assigneeId: meIn(spOf(getTask(id))), state: getTask(id).state === 'inbox' ? 'next' : getTask(id).state }); commit(); toast('自分の担当にしました'); };
 ACTIONS.goto = el => { if (el.dataset.state) ui.taskState = el.dataset.state; if (el.dataset.team) ui.teamTab = el.dataset.team; if (el.dataset.cat !== undefined) ui.issueCat = el.dataset.cat; setView(el.dataset.view); };
 
 function alertRow(a, { who = false } = {}) {
   const t = a.taskId ? getTask(a.taskId) : null;
-  const sub = [a.label, t && projectTitle(t.projectId), who && t && assigneeLabel(t)].filter(Boolean).join(' ・ ');
+  const sub = [ui.own && isMulti() && a.sp !== undefined && teamName(a.sp), a.label, t && projectTitle(t.projectId), who && t && assigneeLabel(t)].filter(Boolean).join(' ・ ');
   const open = a.timer ? '<button class="btn ghost small" data-act="stop">停止</button>' : a.taskId ? `<button class="btn ghost small" data-act="edit-task" data-id="${esc(a.taskId)}">開く</button>`
     : a.projectId ? `<button class="btn ghost small" data-act="edit-project" data-id="${esc(a.projectId)}">開く</button>` : a.unit ? `<button class="btn ghost small" data-act="unit-tasks" data-id="${esc(a.memberId || a.groupId)}">タスク</button>` : '';
   return `<div class="alert-row ${a.sev}"><span class="alert-mark" title="${CATS[a.cat].label}">${CATS[a.cat].icon}</span>
@@ -269,15 +271,16 @@ function alertRow(a, { who = false } = {}) {
 ACTIONS.snooze = (el, id) => { const s = store.settings.snooze; if (num(s[id]) > now()) delete s[id]; else s[id] = bizDayStartOfKey(addDaysKey(todayKey(), 1)); saveSettings(); renderAll(); };
 
 /* ================= ホーム ================= */
-function myNotices() {
+function myNotices() { return eachMine(t => noticesIn(Math.max(store.settings.seenSince, num(t.since))).map(n => isMulti() ? { ...n, text: `［${teamName(t.sid)}］${n.text}` } : n)).sort((a, b) => b.at - a.at); }
+function noticesIn(since) {
   const s = store.settings, out = [];
-  for (const t of openTasks()) if ((isMine(t) || isMyGroupTask(t)) && t.assignedBy && t.assignedBy !== me() && t.assignedAt > s.seenSince) {
+  for (const t of openTasks()) if ((isMine(t) || isMyGroupTask(t)) && t.assignedBy && t.assignedBy !== me() && t.assignedAt > since) {
     const k = 'a:' + t.id + ':' + t.assignedAt; if (!s.seen[k]) out.push({ k, at: t.assignedAt, taskId: t.id, text: `${memberName(t.assignedBy) || '誰か'} から${t.assigneeId ? '' : `（${groupName(t.groupId)} 宛て）`}割り当て：「${t.title}」${t.due ? `　期限 ${fmtDue(t.due)}` : ''}${estMinOf(t) ? `　想定 ${fmtMin(estMinOf(t))}` : ''}` });
   }
-  for (const d of listEnt('decision')) if (d.by !== me() && d.at > s.seenSince && (d.memberId === me() || (d.groupId && myGroups().includes(d.groupId)) || d.actions.some(a => isMine(getTask(a.taskId) || {})))) {
+  for (const d of listEnt('decision')) if (d.by !== me() && d.at > since && (d.memberId === me() || (d.groupId && myGroups().includes(d.groupId)) || d.actions.some(a => isMine(getTask(a.taskId) || {})))) {
     const k = 'd:' + d.id; if (!s.seen[k]) out.push({ k, at: d.at, taskId: d.taskId, text: `⚡ ${memberName(d.by)} が割り込みの調整：${decisionText(d)}` });
   }
-  return out.sort((a, b) => b.at - a.at);
+  return out;
 }
 const ACT_LABELS = { stop: '止める', later: '後回し', due: '期日見直し', move: '担当替え' };
 function decisionText(d) {
@@ -289,23 +292,25 @@ ACTIONS.seen = (el, k) => { store.settings.seen[k] = now(); trimSeen(); saveSett
 ACTIONS['seen-all'] = () => { myNotices().forEach(n => { store.settings.seen[n.k] = now(); }); trimSeen(); saveSettings(); renderAll(); };
 function trimSeen() { const e = Object.entries(store.settings.seen); if (e.length > 400) { store.settings.seen = Object.fromEntries(e.sort((a, b) => b[1] - a[1]).slice(0, 300)); } }
 
-function renderHome() {
+/* 自分の画面（ホーム・タスク・自分の記録）は、入っている全チームの自分の分を合わせて出す */
+function renderHome() { ui.own = true; within(mainSid(), renderHomeIn); }
+function renderHomeIn() {
   const key = todayKey(), t0 = bizDayStartOfKey(key), t1 = t0 + DAY_MS - 1;
-  const recs = recordsInRange(t0, t1, { member: me() });
+  const recs = recordsInRange(t0, t1, { member: '*' }), open = allOpenTasks();
   const actSec = recs.reduce((a, r) => a + r.durationSec, 0);
   const ws = workSession(recs), gaps = sessionGaps(ws), gapSec = gaps.reduce((a, [s, e]) => a + (e - s) / 1000, 0);
-  const mine = openTasks().filter(t => isMine(t)), grp = openTasks().filter(t => isMyGroupTask(t) && !isMine(t));
+  const mine = open.filter(t => isMine(t)), grp = open.filter(t => isMyGroupTask(t) && !isMine(t));
   // グループ宛て：担当が決まっていないもの（お見合いはすぐ解消したいので日付に関係なく出す）と、問題なしの定例などは今日の分だけ
   const grpOpen = grp.filter(t => !t.assigneeId && !t.groupOk), grpToday = grp.filter(t => !grpOpen.includes(t) && dueKey(t) === key);
-  const today = mine.filter(isToday), doneToday = tasks().filter(t => t.doneAt >= t0 && isMine(t));
+  const today = mine.filter(isToday), doneToday = allTasks().filter(t => t.doneAt >= t0 && isMine(t));
   const alerts = myAlerts().filter(a => a.sev !== 'info' && !isSnoozed(a));
-  const base = baseSecOf(key), hol = holidayName(key), l = memberLoad(me()), ot = monthOvertime(me());
+  const base = baseSecOf(key), hol = holidayName(key), loads = myTeams().map(t => ({ t, l: memberLoad(t.me) })).filter(x => x.l), l = loads.length === 1 ? loads[0].l : null, ot = monthOvertime('*');
   const notices = myNotices();
   $('#homeNotices').innerHTML = notices.length ? `<section class="panel notice-panel"><div class="panel-head"><h2>チームからのお知らせ（${notices.length}）</h2><button class="btn ghost small" data-act="seen-all">すべて確認した</button></div>${notices.slice(0, 6).map(n => `<div class="notice-row"><span>${esc(n.text)}</span><span class="row-gap nowrap">${getTask(n.taskId) ? `<button class="btn ghost small" data-act="edit-task" data-id="${esc(n.taskId)}">開く</button>` : ''}<button class="btn ghost small" data-act="seen" data-id="${esc(n.k)}">確認した</button></span></div>`).join('')}</section>` : '';
   $('#homeStats').innerHTML = [
     stat('今日の実績', fmtDur(actSec), hol ? `休日（${hol}）・すべて休日作業` : `基準 ${fmtDur(base)}${actSec > base ? `・超過 ${fmtDur(actSec - base)}` : `・残り ${fmtDur(base - actSec)}`}`, actSec > base && actSec ? 'warn' : ''),
     stat('未記録のすき間', fmtDur(gapSec), gaps.length ? `${gaps.length}か所 — タイムラインで割当` : ws.start == null ? '本日はまだ記録がありません' : '記録の抜けはありません', gapSec > 1800 ? 'warn' : ''),
-    l ? stat(`今後${cfg().windowDays}勤務日の負荷`, l.pct + '%', l.short ? `${fmtDay(l.short.due)}までに ${fmtMin(l.short.min)} 不足` : `残り ${fmtMin(l.minWin)} / 空き ${fmtMin(l.capWin)}`, l.status === 'over' ? 'danger' : '') : '',
+    l ? stat(`今後${cfg().windowDays}勤務日の負荷`, l.pct + '%', l.short ? `${fmtDay(l.short.due)}までに ${fmtMin(l.short.min)} 不足` : `残り ${fmtMin(l.minWin)} / 空き ${fmtMin(l.capWin)}`, l.status === 'over' ? 'danger' : '') : loads.length ? stat(`今後${cfg().windowDays}勤務日の負荷（最大）`, Math.max(...loads.map(x => x.l.pct)) + '%', loads.map(x => `${teamName(x.t.sid)} ${x.l.pct}%${x.l.short ? '⚠' : ''}`).join('・'), loads.some(x => x.l.status === 'over') ? 'danger' : '') : '',
     stat('要対応', `${alerts.length}件`, alerts.length ? alerts.slice(0, 2).map(a => a.label).join('・') : '問題はありません', alerts.some(a => a.sev === 'critical') ? 'danger' : alerts.length ? 'warn' : ''),
     stat('今月の時間外', fmtDur(ot.over), `上限目安 ${cfg().monthOverLimitHours}時間・月末見込み ${fmtDur(ot.forecast)}`, ot.forecast >= cfg().monthOverLimitHours * 3600 ? 'danger' : '')
   ].join('');
@@ -357,13 +362,16 @@ function taskScopeFilter() {
   if (v === 'me') return t => isMine(t) || isMyGroupTask(t);
   if (v === 'all') return () => true;
   if (v === 'none') return t => !t.assigneeId && !t.groupId;
-  if (v === 'byme') return t => (t.createdBy === me() || t.assignedBy === me()) && !isMine(t); // 自分が登録した・自分が割り当てた（自分の担当分は除く）
+  if (v === 'byme') return t => (isMe(t.createdBy) || isMe(t.assignedBy)) && !isMine(t); // 自分が登録した・自分が割り当てた（自分の担当分は除く）
   if (v.startsWith('g:')) return t => t.groupId === v.slice(2) || inGroup(t.assigneeId, v.slice(2));
   return t => t.assigneeId === v.slice(2);
 }
-function renderTasks() {
+const taskOwn = () => ['me', 'byme'].includes($('#taskScope').value || 'me'); // 自分の分（全チーム）を見ているか、1つのチームを見ているか
+function renderTasks() { ui.own = taskOwn(); renderTeamBar(); within(ui.own ? mainSid() : viewSid(), renderTasksIn); }
+function renderTasksIn() {
   const st = ui.taskState, pf = $('#taskProjectFilter').value, kf = $('#taskKindFilter').value, q = cmpKey($('#taskSearch').value), scope = taskScopeFilter();
-  let all = tasks().filter(scope);
+  const tf = ui.own && isMulti() ? $('#taskTeamFilter').value : '';
+  let all = (ui.own ? allTasks() : tasks()).filter(scope); if (tf) all = all.filter(t => spKey(spOf(t)) === tf);
   if (pf) all = all.filter(t => pf === '__none' ? !t.projectId : t.projectId === pf);
   if (kf) all = all.filter(t => t.kind === kf);
   if (q) all = all.filter(t => cmpKey(outsideHidden(t) ? [OUTSIDE_LABEL, assigneeLabel(t)].join(' ') : [t.title, t.note, t.category, projectTitle(t.projectId), getProject(t.projectId)?.code || '', assigneeLabel(t), ...t.tags].join(' ')).includes(q));
@@ -375,20 +383,26 @@ function renderTasks() {
   const showWho = ($('#taskScope').value || 'me') !== 'me';
   $('#taskList').innerHTML = list.length ? list.map(t => taskCard(t, { stateSelect: true, showWho })).join('') : '<div class="empty">該当するタスクはありません</div>';
 }
-function renderOptionLists() {
-  const ps = projects().filter(p => !p.archived), c = cfg();
-  setOptions('#taskProjectFilter', '<option value="">全案件</option><option value="__none">案件なし</option>' + options(ps.map(p => [p.id, p.title])));
-  const kinds = [...new Set([...c.kinds, ...tasks().map(t => t.kind)])].filter(Boolean);
-  setOptions('#taskKindFilter', '<option value="">全分類</option>' + options(kinds.map(k => [k, k])));
+function renderOptionLists() { within(viewSid(), renderOptionListsIn); renderDatalists(); renderTeamBar(); }
+function renderOptionListsIn() {
+  const kindsIn = () => [...cfg().kinds, ...tasks().map(t => t.kind)], live = () => projects().filter(p => !p.archived).map(p => [p.id, p.title]);
+  const merged = isMulti() && taskOwn();
+  setOptions('#taskProjectFilter', '<option value="">全案件</option><option value="__none">案件なし</option>' + (merged ? eachMine(t => [`<optgroup label="${esc(teamName(t.sid))}">${options(live())}</optgroup>`]).join('') : options(live())));
+  const kinds = [...new Set(kindsIn())].filter(Boolean), kindsT = merged ? [...new Set(eachMine(kindsIn))].filter(Boolean) : kinds;
+  setOptions('#taskKindFilter', '<option value="">全分類</option>' + options(kindsT.map(k => [k, k])));
   const ms = members().filter(m => !maskBp(m.id)), formerMs = listEnt('member').filter(m => !activeOn(m) && !maskBp(m.id)).sort((a, b) => a.no - b.no);
-  setOptions('#taskScope', `<option value="me">自分</option><option value="all">チーム全員</option><option value="none">担当なし</option><option value="byme">自分が依頼した</option><optgroup label="グループ">${options(groups().map(g => ['g:' + g.id, g.name]))}</optgroup><optgroup label="メンバー">${options(ms.map(m => ['m:' + m.id, m.name]))}</optgroup>`);
+  setOptions('#taskScope', `<option value="me">自分${isMulti() ? '（全チーム）' : ''}</option><option value="all">チーム全員</option><option value="none">担当なし</option><option value="byme">自分が依頼した</option><optgroup label="グループ">${options(groups().map(g => ['g:' + g.id, g.name]))}</optgroup><optgroup label="メンバー">${options(ms.map(m => ['m:' + m.id, m.name]))}</optgroup>`);
   setOptions('#rProject', '<option value="">すべて</option>' + options(projects().map(p => [p.id, p.title + (p.code ? `（${p.code}）` : '')])));
   setOptions('#rPName', options(PROJ_NAME_MODES)); if ($('#rPName').value !== store.settings.reportProjName) $('#rPName').value = store.settings.reportProjName || 'short';
   setOptions('#rKind', '<option value="">すべて</option>' + options(kinds.map(k => [k, k])));
-  setOptions('#rWho', `<option value="">チーム全体</option><option value="m:${esc(me())}">自分</option><optgroup label="グループ">${options(groups().map(g => ['g:' + g.id, g.name]))}</optgroup><optgroup label="メンバー">${options(ms.filter(m => m.id !== me()).map(m => ['m:' + m.id, m.name]))}</optgroup>${formerMs.length ? `<optgroup label="退場した人・参画前の人">${options(formerMs.map(m => ['m:' + m.id, `${m.name}（${spanLabel(m)}）`]))}</optgroup>` : ''}`);
+  setOptions('#rWho', `<option value="">チーム全体</option>${me() ? `<option value="m:${esc(me())}">自分</option>` : ''}<optgroup label="グループ">${options(groups().map(g => ['g:' + g.id, g.name]))}</optgroup><optgroup label="メンバー">${options(ms.filter(m => m.id !== me()).map(m => ['m:' + m.id, m.name]))}</optgroup>${formerMs.length ? `<optgroup label="退場した人・参画前の人">${options(formerMs.map(m => ['m:' + m.id, `${m.name}（${spanLabel(m)}）`]))}</optgroup>` : ''}`);
   // サブリーダー以上（と自社の分だけBP責任者）は、各自の記録を見て代理で入力できる
   const viewable = ms.filter(m => m.id !== me() && canViewMember(m.id)), formerV = formerMs.filter(m => canViewMember(m.id)), rw = $('#recWho'); rw.hidden = !viewable.length && !formerV.length;
-  if (!rw.hidden) setOptions('#recWho', `<option value="">自分の記録</option><optgroup label="メンバー">${options(viewable.map(m => [m.id, m.name]))}</optgroup>${formerV.length ? `<optgroup label="退場した人など">${options(formerV.map(m => [m.id, m.name]))}</optgroup>` : ''}`);
+  if (!rw.hidden) setOptions('#recWho', `<option value="">自分の記録${isMulti() ? '（全チーム）' : ''}</option><optgroup label="メンバー">${options(viewable.map(m => [m.id, m.name]))}</optgroup>${formerV.length ? `<optgroup label="退場した人など">${options(formerV.map(m => [m.id, m.name]))}</optgroup>` : ''}`);
+}
+/* 入力の候補：開いている入力画面のチームに合わせる */
+function renderDatalists() {
+  const ps = projects().filter(p => !p.archived), c = cfg();
   const dl = (id, vals) => setHtml($(id), [...new Set(vals.filter(Boolean))].map(v => `<option value="${esc(v)}">`).join(''));
   dl('#projectNames', ps.map(p => p.title));
   dl('#categoryNames', [...c.categories, ...tasks().map(t => t.category)]);
@@ -399,7 +413,8 @@ function renderOptionLists() {
 
 /* ================= 案件 ================= */
 function signal(v) { return `<span class="signal ${v.level}" title="${esc(v.text)}">${{ red: '●', yellow: '▲', green: '✓' }[v.level]} ${esc(v.text)}</span>`; }
-function renderProjects() {
+function renderProjects() { ui.own = false; within(viewSid(), renderProjectsIn); }
+function renderProjectsIn() {
   const alerts = teamAlerts(), showArc = $('#showArchived').checked;
   const ps = projects().filter(p => showArc || !p.archived).sort((a, b) => a.archived - b.archived);
   $('#projectList').innerHTML = ps.length ? ps.map(p => {
@@ -414,13 +429,14 @@ function progressBar(s) {
 }
 
 /* ================= 記録（年→月→日の折り畳み。代理できる人は他の人の分も扱える） ================= */
-function renderRecords() {
+function renderRecords() { within(viewSid(), renderRecordsIn); }
+function renderRecordsIn() {
   const range = $('#recRange').value, onlyUn = $('#recUnassigned').checked, q = cmpKey($('#recSearch').value), d0 = bizDayStartOfKey(todayKey());
   const from = range === 'all' ? 0 : addDays(d0, -(+range - 1));
-  const who = $('#recWho').value && canViewMember($('#recWho').value) ? $('#recWho').value : me(), other = who !== me();
+  const who = $('#recWho').value && canViewMember($('#recWho').value) ? $('#recWho').value : '*', other = who !== '*'; ui.own = !other;
   const proxy = other && canProxyFor(who), nb = $('#view-records [data-act="new-record"]');
   nb.hidden = other && !proxy; nb.textContent = proxy ? `＋ ${memberName(who)}さんの分を代理で入力` : '＋ 手入力'; nb.dataset.member = proxy ? who : '';
-  let recs = (idx.byMember.get(who) || []).filter(r => r.startedAt >= from);
+  let recs = recsOfMember(who).filter(r => r.startedAt >= from);
   if (onlyUn) recs = recs.filter(r => !getTask(r.taskId));
   if (q) recs = recs.filter(r => cmpKey([...levelsOf(r), ...r.tags, r.note].join(' ')).includes(q));
   recs.sort((a, b) => b.startedAt - a.startedAt);
@@ -444,8 +460,10 @@ function taskTotalsHtml(list) {
   }
   const rows = [...m.values()].sort((a, b) => b.sec - a.sec);
   if (rows.length < 2 && !rows.some(g => g.n > 1)) return '';
+  const per = new Map(); if (ui.own && isMulti()) for (const r of list) per.set(spOf(r), (per.get(spOf(r)) || 0) + r.durationSec);
+  const perText = per.size > 1 ? `　${[...per].map(([s, v]) => `${esc(teamName(s))} ${fmtDur(v)}`).join('・')}` : '';
   const qtyText = g => g.t && !outsideHidden(g.t) ? (g.t.quants || []).filter(q => q.unit && g.qty[q.id]).map(q => fmtQty(g.qty[q.id]) + q.unit).join(' ') : '';
-  return `<div class="rec-sum"><div class="rec-sum-h muted small">タスク別の合計</div>${rows.map(g => `<div class="rec-sum-row" style="--pc:${g.color}">
+  return `<div class="rec-sum"><div class="rec-sum-h muted small">タスク別の合計${perText}</div>${rows.map(g => `<div class="rec-sum-row" style="--pc:${g.color}">
       <span class="rec-sum-name">${g.t ? `${esc(taskTitle(g.t))}${!outsideHidden(g.t) && g.lv[0] ? ` <small class="muted">${esc(g.lv[0])}</small>` : ''}` : `${esc(g.lv.join(' › ')) || '（未設定）'} <span class="chip warn">未割当</span>`}</span>
       <span class="muted small">${[qtyText(g), g.n > 1 ? `${g.n}回` : ''].filter(Boolean).join('・')}</span>
       <span class="rec-sum-dur">${fmtDur(g.sec)}</span>
@@ -453,13 +471,14 @@ function taskTotalsHtml(list) {
 }
 function recordRow(r, mode = 'own') {
   const t = getTask(r.taskId), lv = levelsOf(r).filter(Boolean), id = esc(r.id), readOnly = mode === 'ro', proxy = mode === 'proxy';
+  const mark = teamMark(r);
   if (outsideHidden(t)) r = { ...r, tags: [], note: '' }; // チーム外：他の人にはタグ・メモも見せない
   return `<div class="rec actual" style="--pc:${recColor(r)}"><span class="rec-time">${fmtTime(r.startedAt)}–${fmtTime(r.endedAt)}</span><span class="rec-dur">${fmtDur(r.durationSec)}</span>
-    <span class="rec-path">${r.proxyBy ? `<span class="chip outside" title="代理で入力・修正">代理 ${esc(memberName(r.proxyBy))}</span> ` : ''}${t ? `<strong>${esc(taskTitle(t))}</strong> <small>${esc(lv.slice(0, 2).join(' › '))}</small>` : `${esc(lv.join(' › '))} <span class="chip warn">未割当</span>`} ${r.tags.map(x => `<span class="chip">#${esc(x)}</span>`).join(' ')} ${r.note ? `<small>📝 ${esc(r.note)}</small>` : ''}</span>
+    <span class="rec-path">${mark}${r.proxyBy ? `<span class="chip outside" title="代理で入力・修正">代理 ${esc(memberName(r.proxyBy))}</span> ` : ''}${t ? `<strong>${esc(taskTitle(t))}</strong> <small>${esc(lv.slice(0, 2).join(' › '))}</small>` : `${esc(lv.join(' › '))} <span class="chip warn">未割当</span>`} ${r.tags.map(x => `<span class="chip">#${esc(x)}</span>`).join(' ')} ${r.note ? `<small>📝 ${esc(r.note)}</small>` : ''}</span>
     <span class="rec-actions">${readOnly || (proxy && !canEditRecord(r)) ? '' : proxy ? `<button class="mini-btn" data-act="edit-record" data-id="${id}">編集</button><button class="mini-btn" data-act="del-record" data-id="${id}">削除</button>` : `${t ? '' : `<button class="mini-btn" data-act="assign-record" data-id="${id}">割当</button>`}<button class="mini-btn" data-act="resume-record" data-id="${id}" title="同じ内容で計測開始">▶</button><button class="mini-btn" data-act="edit-record" data-id="${id}">編集</button><button class="mini-btn" data-act="del-record" data-id="${id}">削除</button>`}</span></div>`;
 }
 ACTIONS['resume-record'] = (el, id) => { const r = getRecord(id); if (!r) return; if (getTask(r.taskId)) startForTask(r.taskId); else { if (store.timer.running) stopTimer(); startTimer({ levels: r.levels, tags: r.tags }); commit(); } };
-ACTIONS['del-record'] = (el, id) => { const r0 = getRecord(id); if (!canEditRecord(r0)) return; if (r0.memberId !== me()) updateRecord(id, { proxyBy: me() }); deleteRecord(id); commit(); toast('記録を削除しました', { label: '元に戻す', fn: () => { updateRecord(id, { del: false }); commit(); } }); };
+ACTIONS['del-record'] = (el, id) => { const r0 = getRecord(id); if (!canEditRecord(r0)) return; if (!isMe(r0.memberId)) updateRecord(id, { proxyBy: meIn(spOf(r0)) }); deleteRecord(id); commit(); toast('記録を削除しました', { label: '元に戻す', fn: () => { updateRecord(id, { del: false }); commit(); } }); };
 ACTIONS['assign-record'] = (el, id) => assignRecord(id);
 ACTIONS.gap = el => fillGap(+el.dataset.s, +el.dataset.e);
 function assignRecord(id) {

@@ -3,7 +3,7 @@
 
 /* ---------- 残り時間 ---------- */
 /* 想定時間がなければ「想定日数 × 1日の稼働」を想定時間とみなす */
-function estMinOf(t) { return t.estimateMin || Math.round(t.estDays * cfg().baseMinutes); }
+function estMinOf(t) { return t.estimateMin || Math.round(t.estDays * cfgOf(t).baseMinutes); }
 /* 進捗(%)を入れていればそれを優先し、なければ 想定 − 実績 */
 function remainMin(t) {
   if (t.doneAt) return 0;
@@ -29,7 +29,7 @@ function addWorkdays(key, n) {
 }
 /* 自分の次の勤務日（休日と自分の休暇を飛ばす） */
 function myNextWorkKey(key = todayKey()) {
-  const off = getMember(me())?.daysOff || []; let k = key;
+  const off = myTeams().flatMap(t => getMember(t.me)?.daysOff || []); let k = key;
   for (let i = 0; i < 90; i++) { k = addDaysKey(k, 1); if (isWorkday(k) && !off.includes(k)) break; }
   return k;
 }
@@ -95,7 +95,7 @@ function memberLoad(id, override = null) {
     const l = computeLoad(ts, k => memberCapOn(m, k), actualTodayMin(id));
     return { ...l, status: judgeLoad(l, m.overPct || c.overPct, m.underPct || c.underPct), overPct: m.overPct || c.overPct, underPct: m.underPct || c.underPct };
   };
-  return override ? calc() : memo('ml:' + id, calc);
+  return within(spMember(id), () => override ? calc() : memo('ml:' + id, calc));
 }
 function groupLoad(id, override = null) {
   const calc = () => {
@@ -105,7 +105,7 @@ function groupLoad(id, override = null) {
     const l = computeLoad(ts, k => ms.reduce((a, m) => a + memberCapOn(m, k), 0), used);
     return { ...l, status: ms.length ? judgeLoad(l, c.overPct, c.underPct) : 'ok', overPct: c.overPct, underPct: c.underPct, size: ms.length };
   };
-  return override ? calc() : memo('gl:' + id, calc);
+  return within(spOf(store.ents.group.get(id)), () => override ? calc() : memo('gl:' + id, calc));
 }
 /* 負荷を見る単位の一覧：自分から個人を見てよい人は個人、他社のBPは会社単位 */
 function loadUnits() {
@@ -150,7 +150,8 @@ const CATS = {
   stale: { label: '放置', icon: '💤' }, plan: { label: '計画の抜け', icon: '📝' }, data: { label: '記録・同期', icon: '🔄' }
 };
 const SEV_RANK = { critical: 0, warning: 1, info: 2 };
-function taskAlerts(t) {
+function taskAlerts(t) { return within(spOf(t), () => taskAlertsIn(t)); }
+function taskAlertsIn(t) {
   const out = [], c = cfg(), s = store.settings, today = todayKey();
   const add = (cat, sev, label, detail) => out.push({ id: `${cat}:${label}:${t.id}`, cat, sev, label, detail, title: t.title, taskId: t.id, projectId: t.projectId, memberId: t.assigneeId, groupId: t.groupId });
   if (t.doneAt) return out;
@@ -217,7 +218,7 @@ function teamAlerts() {
       if (lv && isWorkday(today) && now() - lv.at > c.silentHours * HOUR_MS && workdaysBetween(dateKey(lv.at), today) >= 2) add('data', 'info', '更新が届いていない', `最終 ${new Date(lv.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
       if (lv?.timer && now() - lv.timer.startedAt > store.settings.longTimerHours * HOUR_MS) add('data', 'warning', '計測の止め忘れ？', `${fmtMin((now() - lv.timer.startedAt) / MIN_MS)} 計測中のまま`);
     }
-    if (store.timer.running && timerElapsedSec() > store.settings.longTimerHours * 3600) out.push({ id: 'data:timer', cat: 'data', sev: 'critical', label: '計測しっぱなし？', title: timerName(), detail: `${fmtDur(timerElapsedSec())} 計測中です`, memberId: me(), timer: true });
+    if (store.timer.running && timerSid() === scope() && timerElapsedSec() > store.settings.longTimerHours * 3600) out.push({ id: 'data:timer', cat: 'data', sev: 'critical', label: '計測しっぱなし？', title: timerName(), detail: `${fmtDur(timerElapsedSec())} 計測中です`, memberId: me(), timer: true });
     for (const p of projects()) {
       if (p.archived) continue;
       const st = projectStatus(p);
@@ -225,13 +226,17 @@ function teamAlerts() {
       if (p.due && p.due < today && st.open) add('delay', 'critical', '案件の期限超過', `期限 ${fmtDue(p.due)}・未完了 ${st.open}件`);
       if (p.budgetMin && st.forecastMin > p.budgetMin * 1.05) add('delay', st.actualMin > p.budgetMin ? 'critical' : 'warning', '予算工数を超える見込み', `予算 ${fmtMin(p.budgetMin)} → 見込み ${fmtMin(st.forecastMin)}`);
     }
+    out.forEach(a => { a.sp = scope(); });
     return out.sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || Object.keys(CATS).indexOf(a.cat) - Object.keys(CATS).indexOf(b.cat) || a.title.localeCompare(b.title, 'ja'));
   });
 }
 function timerName() { const t = getTask(store.timer.taskId); return t ? t.title : store.timer.levels.filter(Boolean).join(' › '); }
 /* 共有フォルダに書く「今なにをしているか」。チーム外の作業は名前を伏せる */
 function sharedTimerName() { const t = getTask(store.timer.taskId); return t?.outside ? OUTSIDE_LABEL : timerName(); }
-function myAlerts() { return teamAlerts().filter(a => (a.taskId ? (isMine(getTask(a.taskId)) || isMyGroupTask(getTask(a.taskId))) : a.memberId === me()) || a.timer); }
+function myAlerts() {
+  const l = eachMine(() => teamAlerts().filter(a => (a.taskId ? (isMine(getTask(a.taskId)) || isMyGroupTask(getTask(a.taskId))) : a.memberId === me()) || a.timer));
+  return isMulti() ? l.sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev]) : l;
+}
 const isSnoozed = a => num(store.settings.snooze[a.id]) > now();
 
 /* ---------- 案件の状況 ---------- */

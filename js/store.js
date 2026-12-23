@@ -1,7 +1,7 @@
 'use strict';
 /* データ層：チームの共有データ（IndexedDB）と、この端末だけの設定（localStorage） */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.1';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const NS = DEMO ? 'taskClockTeamDemo' : 'taskClockTeam';
 const LS_SETTINGS = NS + '.settings', LS_TIMER = NS + '.timer';
@@ -61,15 +61,53 @@ const LOCAL_DEFAULTS = {
   workStartMode: 'first', workStart: '09:00', dayBoundary: '00:00', gapMinMinutes: 10, minRecordSec: 30, longTimerHours: 4, sessionIdleHours: 3,
   inboxStaleDays: 3, waitingStaleDays: 7,
   alertEnabled: true, alertIntervalMinutes: 120, osNotify: false, osNotifyAlways: false, idleNotifyMin: 30, runNotifyMin: 30, remindBeforeMin: 15,
-  syncSec: 60, syncPathNote: '', teamId: '', lastAlertAt: 0, closedDay: '', notifyMarks: {}, today: {}, seen: {}, seenSince: 0, snooze: {}, heldConflicts: {}, knownAlerts: null
+  syncSec: 60, syncPathNote: '', teamId: '', baseAlias: '', baseDirName: '', baseOff: false, teams: [], mainSid: '', curSid: '', lastAlertAt: 0, closedDay: '', notifyMarks: {}, today: {}, seen: {}, seenSince: 0, snooze: {}, heldConflicts: {}, knownAlerts: null
 };
 
 const store = {
   dev: '', ents: Object.fromEntries(TYPES.map(t => [t, new Map()])), recs: new Map(), live: new Map(),
   settings: { ...LOCAL_DEFAULTS }, timer: emptyTimer(), rev: 0, listeners: [],
   pending: { ents: new Set(), recs: new Set() }, // IndexedDB へ未保存
-  onLocalChange: null, onRecordChange: null, onTimerChange: null // 同期側へ「自分の変更あり」を知らせる
+  onLocalChange: null, onRecordChange: null, onTimerChange: null, // 同期側へ「自分の変更あり」を知らせる
+  dialogScope: null // 開いている入力画面のチーム（画面側が入れる）
 };
+
+/* ---------- つないでいるチーム（共有フォルダ1つ＝1チーム） ----------
+ * sid はこの端末での呼び分け。最初のチームは ''（1.2.0 までのデータはすべてこれ）、追加した分は settings.teams に持つ。
+ * データ1件ごとに「どのチームのものか」を sp（書き出しには含めない印）で持ち、別のチームのフォルダへは書かない。
+ * 一覧を返す関数・me()・cfg() は「今のチーム」だけを見る。今のチーム＝within の指定 → 開いている入力画面 → 上部で選んだチーム */
+function teamList() {
+  const s = store.settings, base = { sid: '', me: s.me, teamId: s.teamId, alias: s.baseAlias, dirName: s.baseDirName, since: 0 };
+  return s.baseOff ? [...s.teams] : [base, ...s.teams];
+}
+const isMulti = () => teamList().length > 1;
+const extraTeam = sid => store.settings.teams.find(t => t.sid === sid);
+const meIn = sid => sid ? extraTeam(sid)?.me || '' : store.settings.baseOff ? '' : store.settings.me;
+const isMe = id => !!id && ((!store.settings.baseOff && id === store.settings.me) || store.settings.teams.some(t => t.me === id));
+const myTeams = () => teamList().filter(t => t.me);
+const hasMe = () => myTeams().length > 0;
+const teamIdOf = sid => (sid ? extraTeam(sid)?.teamId : store.settings.teamId) || '';
+function patchTeam(sid, f) {
+  if (sid) Object.assign(extraTeam(sid) || {}, f);
+  else { const s = store.settings, m = { me: 'me', teamId: 'teamId', alias: 'baseAlias', dirName: 'baseDirName' }; for (const k in f) if (m[k]) s[m[k]] = f[k]; }
+  saveSettings();
+}
+/* メインのチーム：新しいタスクや、タスクを決めずに計測した記録の入り先。メンバーとして入っているチームだけ */
+const mainSid = () => { const l = myTeams(); return (l.find(t => t.sid === store.settings.mainSid) || l[0])?.sid ?? ''; };
+/* チーム・案件・集計などの画面で見ているチーム */
+const viewSid = () => teamList().some(t => t.sid === store.settings.curSid) ? store.settings.curSid : hasMe() ? mainSid() : teamList()[0]?.sid ?? '';
+let _sp = null;
+const scope = () => _sp ?? store.dialogScope?.() ?? viewSid();
+/* fn を指定のチームの中で動かす（同期処理だけ。await の後は元のチームに戻っている） */
+function within(sid, fn) { const p = _sp; _sp = sid; try { return fn(); } finally { _sp = p; } }
+const eachMine = fn => myTeams().flatMap(t => within(t.sid, () => fn(t)));
+const tagSp = (o, sid) => Object.defineProperty(o, 'sp', { value: sid, writable: true, configurable: true, enumerable: false });
+const spOf = e => e?.sp ?? scope();
+const spMember = id => store.ents.member.get(id)?.sp ?? scope();
+const canWriteTo = sid => !sid || !!meIn(sid); // 見るだけのチームには何も書かない
+const cfgKey = sid => sid ? 'team@' + sid : 'team'; // チームの設定はどのフォルダでも id が team なので、この端末の中では分けて持つ
+const entKey = (type, e) => type === 'config' ? cfgKey(e.sp || '') : e.id;
+const teamName = sid => { const t = teamList().find(x => x.sid === sid); return t?.alias || store.ents.config.get(cfgKey(sid))?.name || t?.dirName || 'チーム' + (teamList().indexOf(t) + 1 || ''); };
 
 function num(v, d = 0) { const n = Number(v); return v !== '' && v != null && Number.isFinite(n) ? n : d; }
 function emptyTimer() { return { running: false, startedAt: 0, taskId: '', levels: [], tags: [], note: '', resume: null }; }
@@ -100,8 +138,8 @@ async function loadStore() {
   // 端末IDはデータと同じ場所に置く（片方だけ消えて通し番号が巻き戻ると併合が壊れるため）
   if (!store.dev) { store.dev = 'd' + crypto.getRandomValues(new Uint32Array(2)).reduce((s, n) => s + n.toString(36), ''); await kvSet('dev', store.dev); }
   const ents = await dbTx(['ents'], 'readonly', tx => tx.objectStore('ents').getAll());
-  for (const { type, e } of ents) if (DEFAULTS[type] && CRDT.valid(e)) store.ents[type].set(e.id, normEnt(type, e));
-  for (const r of await dbTx(['recs'], 'readonly', tx => tx.objectStore('recs').getAll())) { const n = normRecord(r); if (n) store.recs.set(n.id, n); }
+  for (const { type, e, sp } of ents) if (DEFAULTS[type] && CRDT.valid(e)) store.ents[type].set(entKey(type, tagSp(normEnt(type, e), sp || '')), e);
+  for (const r of await dbTx(['recs'], 'readonly', tx => tx.objectStore('recs').getAll())) { const n = normRecord(r); if (n) store.recs.set(n.id, tagSp(n, r.sp || '')); }
   loadLocal();
   rebuildIndex();
 }
@@ -118,16 +156,16 @@ function flush() {
   store.pending.ents.clear(); store.pending.recs.clear();
   if (!ents.length && !recs.length) return _flushing;
   _flushing = _flushing.then(() => dbTx(['ents', 'recs'], 'readwrite', tx => {
-    for (const k of ents) { const i = k.indexOf(':'), type = k.slice(0, i), e = store.ents[type].get(k.slice(i + 1)); if (e) tx.objectStore('ents').put({ type, e }, k); }
-    for (const id of recs) { const r = store.recs.get(id); if (r) tx.objectStore('recs').put(r, id); }
+    for (const k of ents) { const i = k.indexOf(':'), type = k.slice(0, i), e = store.ents[type].get(k.slice(i + 1)); if (e) tx.objectStore('ents').put({ type, e, sp: e.sp || '' }, k); }
+    for (const id of recs) { const r = store.recs.get(id); if (r) tx.objectStore('recs').put({ ...r, sp: r.sp || '' }, id); }
   })).catch(err => { ents.forEach(k => store.pending.ents.add(k)); recs.forEach(k => store.pending.recs.add(k)); alert('保存に失敗しました: ' + (err?.message || err)); });
   return _flushing;
 }
 /* 変更を確定：保存・索引更新・再描画・共有フォルダへの書き出し予約 */
 function commit({ local = true } = {}) {
-  const entsChanged = store.pending.ents.size > 0; // 計測の開始・停止だけなら共有データは書き直さない
+  const sids = new Set([...store.pending.ents].map(k => { const i = k.indexOf(':'); return store.ents[k.slice(0, i)].get(k.slice(i + 1))?.sp || ''; })); // 変えたチームだけ書き直す（計測の開始・停止だけなら書き直さない）
   flush(); rebuildIndex();
-  if (local && entsChanged) store.onLocalChange?.();
+  if (local && sids.size) store.onLocalChange?.(sids);
   store.listeners.forEach(fn => fn());
 }
 
@@ -160,21 +198,23 @@ function normRecord(r) {
 
 /* ---------- 共有データの読み書き ---------- */
 const getEnt = (type, id) => { const e = id ? store.ents[type].get(id) : null; return e && !e.del ? e : null; };
-const listEnt = type => [...store.ents[type].values()].filter(e => !e.del);
+const listEnt = type => { const sid = scope(), out = []; for (const e of store.ents[type].values()) if (!e.del && (e.sp || '') === sid) out.push(e); return out; };
 function writeEnt(type, e, patch) {
-  const changed = CRDT.write(e, patch, { dev: store.dev, by: store.settings.me, at: now() });
-  if (changed.length) store.pending.ents.add(`${type}:${e.id}`);
+  if (!canWriteTo(spOf(e))) return [];
+  const changed = CRDT.write(e, patch, { dev: store.dev, by: meIn(spOf(e)), at: now() });
+  if (changed.length) store.pending.ents.add(`${type}:${entKey(type, e)}`);
   return changed;
 }
 function createEnt(type, fields, id = uid(type[0])) {
-  const e = { id };
+  const e = tagSp({ id }, scope());
+  if (!canWriteTo(e.sp)) return normEnt(type, Object.assign(e, fields, { m: { vv: {}, d: {}, x: {} } }));
   store.ents[type].set(id, e);
   writeEnt(type, e, { createdAt: now(), ...fields });
   return normEnt(type, e);
 }
 function patchEnt(type, id, fields) {
   let e = store.ents[type].get(id);
-  if (!e) { if (type !== 'config') return null; e = normEnt('config', { id, m: { vv: {}, d: {}, x: {} } }); store.ents.config.set(id, e); }
+  if (!e) { if (type !== 'config') return null; e = tagSp(normEnt('config', { id: 'team', m: { vv: {}, d: {}, x: {} } }), scope()); id = cfgKey(e.sp); store.ents.config.set(id, e); }
   writeEnt(type, e, fields);
   return e;
 }
@@ -183,25 +223,43 @@ function removeEnt(type, id) { const e = store.ents[type].get(id); if (e) writeE
 function restoreEnt(type, id) { const e = store.ents[type].get(id); if (e) writeEnt(type, e, { del: false }); }
 
 const _defaultConfig = { id: 'team', ...DEFAULTS.config };
-const cfg = () => store.ents.config.get('team') || _defaultConfig;
-const setCfg = patch => { patchEnt('config', 'team', patch); };
+const cfg = () => store.ents.config.get(cfgKey(scope())) || _defaultConfig;
+const cfgOf = e => store.ents.config.get(cfgKey(spOf(e))) || _defaultConfig;
+const setCfg = patch => { patchEnt('config', cfgKey(scope()), patch); };
 
-/* 他端末の1件を取り込む。戻り値: 'new' | 'updated' | '' */
-function mergeEnt(type, inc) {
+/* 他端末の1件を取り込む。戻り値: 'new' | 'updated' | '' 。ほかのチームがすでに同じIDを持っていれば取り込まない（混ぜない） */
+function mergeEnt(type, inc, sid = scope()) {
   if (!DEFAULTS[type] || !CRDT.valid(inc)) return '';
-  const cur = store.ents[type].get(inc.id);
-  if (!cur) { store.ents[type].set(inc.id, normEnt(type, inc)); store.pending.ents.add(`${type}:${inc.id}`); return 'new'; }
+  if (type === 'config' && inc.id !== 'team') return '';
+  const k = type === 'config' ? cfgKey(sid) : inc.id, cur = store.ents[type].get(k);
+  if (!cur) { store.ents[type].set(k, tagSp(normEnt(type, inc), sid)); store.pending.ents.add(`${type}:${k}`); return 'new'; }
+  if ((cur.sp || '') !== sid) { clash(sid, `${type}:${k}`); return ''; }
   if (Object.entries(inc.m.vv).every(([d, n]) => (cur.m.vv[d] || 0) >= n)) return ''; // すでに知っている内容
-  store.ents[type].set(inc.id, normEnt(type, CRDT.merge(cur, inc)));
-  store.pending.ents.add(`${type}:${inc.id}`);
+  store.ents[type].set(k, tagSp(normEnt(type, CRDT.merge(cur, inc)), sid));
+  store.pending.ents.add(`${type}:${k}`);
   return 'updated';
 }
-function mergeRecord(inc) {
+/* 2つのフォルダに同じデータが入っていた（以前に混ざったなど）。件数を設定の画面に出す */
+const clashes = new Map();
+function clash(sid, key) { if (!clashes.has(sid)) clashes.set(sid, new Set()); clashes.get(sid).add(key); }
+function mergeRecord(inc, sid = scope()) {
   const r = normRecord(inc); if (!r) return false;
   const cur = store.recs.get(r.id);
+  if (cur && (cur.sp || '') !== sid) { clash(sid, 'rec:' + r.id); return false; }
   if (cur && (cur.updatedAt > r.updatedAt || (cur.updatedAt === r.updatedAt && cur.dev >= r.dev))) return false;
-  store.recs.set(r.id, r); store.pending.recs.add(r.id);
+  store.recs.set(r.id, tagSp(r, sid)); store.pending.recs.add(r.id);
   return true;
+}
+/* チームの接続をやめた時：この端末に持っているそのチームのデータだけを消す（共有フォルダは触らない） */
+async function dropTeamData(sid) {
+  await flush();
+  const ks = [], rs = [];
+  for (const t of TYPES) for (const [k, e] of store.ents[t]) if ((e.sp || '') === sid) { ks.push(`${t}:${k}`); store.ents[t].delete(k); }
+  for (const [id, r] of store.recs) if ((r.sp || '') === sid) { rs.push(id); store.recs.delete(id); }
+  for (const [k, l] of store.live) if (l.sp === sid) store.live.delete(k);
+  clashes.delete(sid);
+  _flushing = _flushing.then(() => dbTx(['ents', 'recs'], 'readwrite', tx => { ks.forEach(k => tx.objectStore('ents').delete(k)); rs.forEach(k => tx.objectStore('recs').delete(k)); }));
+  await _flushing; rebuildIndex();
 }
 
 /* ---------- 索引 ---------- */
@@ -209,9 +267,11 @@ const idx = { taskActual: new Map(), taskLast: new Map(), byMember: new Map() };
 let _memo = new Map(), _memoMin = 0;
 function rebuildIndex() {
   store.rev++; _memo = new Map();
-  idx.taskActual = new Map(); idx.taskLast = new Map(); idx.byMember = new Map(); idx.taskQty = new Map();
+  idx.taskActual = new Map(); idx.taskLast = new Map(); idx.byMember = new Map(); idx.taskQty = new Map(); idx.bySp = new Map();
   for (const r of store.recs.values()) {
     if (r.del) continue;
+    if (!idx.bySp.has(r.sp || '')) idx.bySp.set(r.sp || '', []);
+    idx.bySp.get(r.sp || '').push(r);
     if (!idx.byMember.has(r.memberId)) idx.byMember.set(r.memberId, []);
     idx.byMember.get(r.memberId).push(r);
     if (!r.taskId) continue;
@@ -222,14 +282,14 @@ function rebuildIndex() {
 }
 /* 同じデータ・同じ分の間は計算結果を使い回す */
 function memo(key, fn) {
-  const min = Math.floor(now() / MIN_MS);
+  const min = Math.floor(now() / MIN_MS); key = scope() + '|' + key;
   if (min !== _memoMin) { _memoMin = min; _memo = new Map(); }
   if (!_memo.has(key)) _memo.set(key, fn());
   return _memo.get(key);
 }
 
 /* ---------- よく使う参照 ---------- */
-const me = () => store.settings.me;
+const me = () => meIn(scope()); // 今のチームでの自分。どのチームかを問わず自分かどうかは isMe(id)
 const getTask = id => getEnt('task', id), getProject = id => getEnt('project', id), getMember = id => getEnt('member', id), getGroup = id => getEnt('group', id);
 /* 参画・退場（グループは開始・解散）。開始日の空欄は登録日、終了日の既定は 9999-12-31（未定） */
 const MAX_DAY = '9999-12-31';
@@ -246,6 +306,8 @@ const groups = () => listEnt('group').filter(g => activeOn(g)).sort((a, b) => a.
 const projects = () => listEnt('project').sort((a, b) => a.title.localeCompare(b.title, 'ja'));
 const tasks = () => listEnt('task');
 const openTasks = () => tasks().filter(t => !t.doneAt);
+/* 自分の画面用：メンバーとして入っている全チームのタスク */
+const allTasks = () => eachMine(tasks), allOpenTasks = () => eachMine(openTasks);
 const projectTitle = id => getProject(id)?.title || '';
 /* 案件の表し方：画面は通称（title）。正式な報告・集計では 識別コード・正式名称 も選べる（未入力なら通称） */
 const PROJ_NAME_MODES = [['short', '通称'], ['code', '識別コード'], ['codeFormal', '識別コード＋正式名称'], ['formal', '正式名称']];
@@ -260,43 +322,44 @@ const groupName = id => store.ents.group.get(id)?.name || '';
 const isManager = () => ['manager', 'leader', 'subleader'].includes(getMember(me())?.role);
 const isBpLead = () => getMember(me())?.role === 'bplead';
 /* サブリーダー以上は誰でも、BP責任者は同じ会社の人だけ、個人の記録・集計を見られる */
-const canViewMember = id => id === me() || (isManager() && !maskBp(id)) || (isBpLead() && bpGroupsOf(id).some(g => inGroup(me(), g)));
+const canViewMember = id => isMe(id) || within(spMember(id), () => (isManager() && !maskBp(id)) || (isBpLead() && bpGroupsOf(id).some(g => inGroup(me(), g))));
 /* 削除できるのは、自分が登録したもの。サブリーダー以上は何でも */
 /* 実績の代理入力（急な不在など）：サブリーダー以上とBP責任者（自社の人だけ）が、記録を見られる相手の分を入力・修正できる */
-const canProxyFor = id => !!id && id !== me() && (isManager() || isBpLead()) && canViewMember(id);
+const canProxyFor = id => !!id && !isMe(id) && within(spMember(id), () => isManager() || isBpLead()) && canViewMember(id);
 /* その記録を直せるか：本人、または代理できる人（チーム外タスクの記録は本人だけ） */
-const canEditRecord = r => !!r && (r.memberId === me() || (canProxyFor(r.memberId) && !isOutsideRec(r)));
+const canEditRecord = r => !!r && (isMe(r.memberId) || (canProxyFor(r.memberId) && !isOutsideRec(r)));
 /* 記録の画面で選べるタスク。後から入れる時のために、最近完了したものも出す。
  * 代理の時は、不在の間に担当を替えたものも選べるように、ほかの人の分も出す（チーム外は代理では触れない） */
 function recTaskGroups(mid, curId = '') {
-  const proxy = mid !== me(), since = now() - 31 * DAY_MS;
+  const proxy = !isMe(mid), since = now() - 31 * DAY_MS;
   const ok = t => t.id !== curId && !outsideHidden(t) && !(proxy && t.outside) && (!t.doneAt || t.doneAt >= since);
-  const his = t => t.assigneeId === mid || ((!t.assigneeId || t.groupOk) && !!t.groupId && inGroup(mid, t.groupId));
-  const list = tasks().filter(ok).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja')), cur = getTask(curId);
+  const his = t => proxy ? t.assigneeId === mid || ((!t.assigneeId || t.groupOk) && !!t.groupId && inGroup(mid, t.groupId)) : isMine(t) || isMyGroupTask(t);
+  const list = (proxy ? within(spMember(mid), tasks) : allTasks()).filter(ok).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja')), cur = getTask(curId);
   return [['今の選択', cur ? [cur] : []], ['未完了', list.filter(t => !t.doneAt && his(t))], ['最近完了したもの（31日以内）', list.filter(t => t.doneAt && his(t))],
     ['ほかの人のタスク（担当が替わったものなど）', proxy ? list.filter(t => !his(t)) : []]].filter(g => g[1].length);
 }
-const canDelete = e => !!e && (isManager() || e.createdBy === me());
+const canDelete = e => !!e && canWriteTo(spOf(e)) && (isMe(e.createdBy) || within(spOf(e), isManager));
 /* チーム外タスクは、登録した本人と担当の人だけが中身を見られ、編集は登録した本人だけ */
 const OUTSIDE_LABEL = 'チーム外タスク';
 /* 担当なし・グループ宛てのチーム外タスクは、そのグループのメンバーで共有する（例：BP社内の定例会） */
-const sharedOutside = t => !!t?.outside && !t.assigneeId && !!t.groupId && inGroup(me(), t.groupId);
-const outsideHidden = t => !!t?.outside && t.createdBy !== me() && t.assigneeId !== me() && !sharedOutside(t);
-const canEditTask = t => !t?.outside || !t.createdBy || t.createdBy === me() || sharedOutside(t);
+const sharedOutside = t => !!t?.outside && !t.assigneeId && isMyGroup(t.groupId);
+const outsideHidden = t => !!t?.outside && !isMe(t.createdBy) && !isMe(t.assigneeId) && !sharedOutside(t);
+const canEditTask = t => canWriteTo(spOf(t)) && (!t?.outside || !t.createdBy || isMe(t.createdBy) || sharedOutside(t));
 const taskTitle = t => !t ? '' : outsideHidden(t) ? OUTSIDE_LABEL : t.title;
 /* 数量：記録ごとに入れた数の累計 */
 const qtyCum = (t, q) => num(idx.taskQty?.get(t.id)?.[q.id]);
 const qtyDone = (t, q) => num(q.done) || qtyCum(t, q);
 const myGroups = () => getMember(me())?.groups || [];
+const isMyGroup = gid => !!gid && myTeams().some(t => inGroup(t.me, gid)); // どのチームでも、自分の所属グループなら true
 const inGroup = (memberId, groupId) => !!getMember(memberId)?.groups.includes(groupId);
 const bpGroupsOf = memberId => (getMember(memberId)?.groups || []).filter(g => getGroup(g)?.kind === 'bp');
 /* BP所属の人への直接の割当は、同じ会社の人だけができる（それ以外は会社宛てにする） */
-function canAssignTo(memberId, actorId = me()) { const bp = bpGroupsOf(memberId); return !bp.length || bp.some(g => inGroup(actorId, g)); }
-const isMine = t => !!t.assigneeId && t.assigneeId === me();
+function canAssignTo(memberId, actorId = meIn(spMember(memberId))) { const bp = bpGroupsOf(memberId); return !bp.length || bp.some(g => inGroup(actorId, g)); }
+const isMine = t => isMe(t.assigneeId);
 /* groupOk：グループ宛てのままで問題なし（定例会など）。担当者はファシリテーター等として付けてもよく、グループ全員の仕事として扱う */
-const isMyGroupTask = t => (!t.assigneeId || !!t.groupOk) && !!t.groupId && myGroups().includes(t.groupId);
+const isMyGroupTask = t => (!t.assigneeId || !!t.groupOk) && isMyGroup(t.groupId);
 /* BP会社単位の表示が有効なとき、他社の人の名前は会社名に置き換える */
-const maskBp = memberId => cfg().bpAggregate && !canAssignTo(memberId);
+const maskBp = memberId => within(spMember(memberId), cfg).bpAggregate && !canAssignTo(memberId);
 const assigneeLabel = t => t.assigneeId ? (maskBp(t.assigneeId) ? groupName(bpGroupsOf(t.assigneeId)[0]) : memberName(t.assigneeId)) : t.groupId ? groupName(t.groupId) : '担当なし';
 
 function taskActualSec(id) {
@@ -364,8 +427,8 @@ function addTask(fields) {
   if (f.assigneeId || f.groupId) { f.assignedAt = now(); f.assignedBy = me(); }
   return createEnt('task', f);
 }
-function updateTask(id, fields, reason = '') {
-  const t = getTask(id); if (!t) return null;
+function updateTask(id, fields, reason = '') { const t = getTask(id); return t ? within(spOf(t), () => updateTaskIn(t, id, fields, reason)) : null; }
+function updateTaskIn(t, id, fields, reason) {
   const f = { ...fields };
   if (('assigneeId' in f && f.assigneeId !== t.assigneeId) || ('groupId' in f && f.groupId !== t.groupId)) { f.assignedAt = now(); f.assignedBy = me(); }
   if ('due' in f && t.due && f.due !== t.due) f.dueLog = [...t.dueLog, { from: t.due, to: f.due, by: me(), at: now(), reason }].slice(-20);
@@ -380,7 +443,8 @@ function updateTask(id, fields, reason = '') {
 /* 写しの担当：他社BPの人へは直接割り当てられないので、会社宛てにする */
 const whoForCopy = t => t.assigneeId && !canAssignTo(t.assigneeId) ? { assigneeId: '', groupId: t.groupId || bpGroupsOf(t.assigneeId)[0] || '' } : { assigneeId: t.assigneeId, groupId: t.groupId };
 /* コピーして作成：案件・担当・想定時間・数量（予定）・インプットなどを引き継ぎ、日付・繰り返し・進捗・詰まり・アウトプットは引き継がない */
-function copyFields(t) {
+function copyFields(t) { return within(spOf(t), () => copyFieldsIn(t)); }
+function copyFieldsIn(t) {
   const m = getMember(t.assigneeId), gone = t.assigneeId && !(m && activeOn(m)); // 退場した人の分は自分に（グループ宛てで問題なしなら担当なし）
   return {
     title: t.title, kind: t.kind, projectId: t.projectId, category: t.category, tags: [...t.tags], note: t.note, priority: t.priority, estimateMin: t.estimateMin, estDays: t.estDays, outside: t.outside, groupOk: t.groupOk,
@@ -389,8 +453,8 @@ function copyFields(t) {
   };
 }
 /* 分割：元のタスクを「名前_1」にし（実績・進捗・詰まりはそのまま）、同じ中身の「名前_2」～を作る。even なら想定時間・日数・数量を等分 */
-function splitTask(id, n, { even = false } = {}) {
-  const t = getTask(id); if (!t || t.doneAt || !(n >= 2)) return null;
+function splitTask(id, n, { even = false } = {}) { const t = getTask(id); return t && !t.doneAt && n >= 2 ? within(spOf(t), () => splitTaskIn(t, id, n, even)) : null; }
+function splitTaskIn(t, id, n, even) {
   const { id: _, m, del, doneAt, progress, issue, held, dueLog, createdAt, createdBy, assignedAt, assignedBy, ...rest } = structuredClone(t);
   const est = evenParts(t.estimateMin, n), plan = t.quants.map(q => evenParts(num(q.plan), n));
   const part = i => !even ? {} : { estimateMin: est[i], estDays: Math.round(t.estDays / n * 100) / 100, quants: rest.quants.map((q, k) => ({ ...q, plan: plan[k][i] })) };
@@ -418,10 +482,10 @@ function spawnNext(t) {
 /* 日時固定（Calendar）の繰り返しは、過ぎた回を次回へ送る。自分が持っているものだけ */
 function rollRecurring() {
   const today = todayKey(); let n = 0;
-  for (const t of openTasks()) {
-    if (!t.repeat || !t.due || t.state !== 'calendar' || !(isMine(t) || (!t.assigneeId && t.createdBy === me()))) continue;
+  for (const t of allOpenTasks()) {
+    if (!t.repeat || !t.due || t.state !== 'calendar' || !(isMine(t) || (!t.assigneeId && isMe(t.createdBy)))) continue;
     let due = t.due, guard = 0;
-    while (due.slice(0, 10) < today && guard++ < 400) due = nextOccurrence(due, t.repeat);
+    while (due.slice(0, 10) < today && guard++ < 400) due = within(spOf(t), () => nextOccurrence(due, t.repeat));
     if (due !== t.due) { patchEnt('task', t.id, { due }); n++; }
   }
   return n;
@@ -433,18 +497,34 @@ function findOrCreateProject(title) {
 }
 
 /* ---------- 記録 ---------- */
+/* 実績は、タスクのあるチームのフォルダだけに書く。タスクなしの自分の記録はメインのチームに入れる */
 function putRecord(fields) {
-  const r = normRecord({ memberId: me(), ...fields, id: fields.id || uid('r'), updatedAt: now(), dev: store.dev });
+  const old = store.recs.get(fields.id), t = store.ents.task.get(fields.taskId);
+  const sid = old ? spOf(old) : t ? spOf(t) : fields.memberId && !isMe(fields.memberId) ? spMember(fields.memberId) : mainSid();
+  if (!canWriteTo(sid)) return null;
+  const memberId = !fields.memberId || isMe(fields.memberId) && meIn(sid) ? meIn(sid) : fields.memberId;
+  const r = normRecord({ ...fields, memberId: old ? fields.memberId || old.memberId : memberId, id: fields.id || uid('r'), updatedAt: now(), dev: store.dev });
   if (!r) return null;
-  store.recs.set(r.id, r); store.pending.recs.add(r.id);
+  store.recs.set(r.id, tagSp(r, sid)); store.pending.recs.add(r.id);
   store.onRecordChange?.(r);
   return r;
 }
 const getRecord = id => { const r = store.recs.get(id); return r && !r.del ? r : null; };
-function updateRecord(id, fields) { const r = store.recs.get(id); return r ? putRecord({ ...r, ...fields }) : null; }
+function updateRecord(id, fields) {
+  const r = store.recs.get(id); if (!r) return null;
+  const t = store.ents.task.get(fields.taskId);
+  if (t && spOf(t) !== spOf(r)) { // ほかのチームのタスクに付け替えた：元のフォルダの分は消し、移した先に作る
+    if (!canWriteTo(spOf(t))) return null;
+    putRecord({ ...r, del: true });
+    return putRecord({ ...r, ...fields, id: uid('r'), memberId: meIn(spOf(t)), proxyBy: '' });
+  }
+  return putRecord({ ...r, ...fields });
+}
 const deleteRecord = id => updateRecord(id, { del: true });
 
 /* ---------- タイマー ---------- */
+/* 計測中の作業のチーム（タスク未定ならメイン） */
+const timerSid = () => { const t = store.ents.task.get(store.timer.taskId); return t ? spOf(t) : mainSid(); };
 function timerElapsedSec() { return store.timer.running ? (now() - store.timer.startedAt) / 1000 : 0; }
 function startTimer({ taskId = '', levels = null, tags = null, note = '', resume = null } = {}) {
   const t = getTask(taskId);
@@ -462,18 +542,19 @@ function stopTimer({ endAt = now(), discard = false } = {}) {
 
 /* チーム外タスクの記録（チームの集計・負荷に入れない） */
 const isOutsideRec = r => !!store.ents.task.get(r.taskId)?.outside;
-/* 期間の記録。member を省くと全員。team: チーム外タスクの記録を除く */
+/* 期間の記録。member を省くと今のチームの全員、'*' は自分（全チームの合計）。team: チーム外タスクの記録を除く */
+const recsOfMember = m => m === '*' ? myTeams().flatMap(t => idx.byMember.get(t.me) || []) : idx.byMember.get(m) || [];
 function recordsInRange(from, to, { member = '', includeRunning = true, team = false } = {}) {
-  const src = member ? (idx.byMember.get(member) || []) : [...idx.byMember.values()].flat();
+  const src = member ? recsOfMember(member) : idx.bySp?.get(scope()) || [], tsid = timerSid();
   const list = src.filter(r => r.startedAt >= from && r.startedAt <= to);
-  if (includeRunning && store.timer.running && (!member || member === me()) && store.timer.startedAt >= from && store.timer.startedAt <= to) {
-    list.push({ id: '__running', memberId: me(), taskId: store.timer.taskId, levels: store.timer.levels, tags: store.timer.tags, startedAt: store.timer.startedAt, endedAt: now(), durationSec: Math.round(timerElapsedSec()), source: 'running', note: store.timer.note });
+  if (includeRunning && store.timer.running && (member === '*' || (member ? member === meIn(tsid) : tsid === scope())) && store.timer.startedAt >= from && store.timer.startedAt <= to) {
+    list.push({ id: '__running', memberId: meIn(tsid), taskId: store.timer.taskId, levels: store.timer.levels, tags: store.timer.tags, startedAt: store.timer.startedAt, endedAt: now(), durationSec: Math.round(timerElapsedSec()), source: 'running', note: store.timer.note });
   }
   return team ? list.filter(r => !isOutsideRec(r)) : list;
 }
 /* 今なにをしているか（自分は手元のタイマー、他の人は共有フォルダの状況ファイル） */
 function liveOf(memberId) {
-  if (memberId === me()) return { memberId, timer: store.timer.running ? store.timer : null, at: now(), closed: store.settings.closedDay === todayKey() };
+  if (isMe(memberId)) return { memberId, timer: store.timer.running && timerSid() === spMember(memberId) ? store.timer : null, at: now(), closed: store.settings.closedDay === todayKey() };
   let best = null;
   for (const l of store.live.values()) if (l.memberId === memberId && (!best || l.at > best.at)) best = l;
   return best;
@@ -482,17 +563,18 @@ function liveOf(memberId) {
 /* ---------- 競合 ---------- */
 function listConflicts() {
   return memo('conflicts', () => {
-    const out = [];
-    for (const type of TYPES) for (const e of store.ents[type].values()) {
+    const out = [], sid = scope();
+    for (const type of TYPES) for (const [id, e] of store.ents[type]) {
+      if ((e.sp || '') !== sid) continue;
       if (e.del) {
         const edited = CRDT.editedAfterDelete(e);
         if (edited.length) {
           const d = e.m.d.del, f = edited.map(x => ({ at: e.m.d[x][2], by: e.m.d[x][3] })).sort((a, b) => b.at - a.at)[0];
-          out.push({ key: `${type}:${e.id}:del`, type, id: e.id, field: 'del', e, options: [{ v: e.del, at: d[2], by: d[3], text: '削除する' }, { v: false, at: f.at, by: f.by, text: `残す（${edited.map(x => FIELD_LABELS[x] || x).join('・')} を変更していた）` }] });
+          out.push({ key: `${type}:${id}:del`, type, id, field: 'del', e, options: [{ v: e.del, at: d[2], by: d[3], text: '削除する' }, { v: false, at: f.at, by: f.by, text: `残す（${edited.map(x => FIELD_LABELS[x] || x).join('・')} を変更していた）` }] });
         }
         continue;
       }
-      for (const f of CRDT.conflictFields(e, LWW[type])) out.push({ key: `${type}:${e.id}:${f}`, type, id: e.id, field: f, e, options: CRDT.distinct(CRDT.siblings(e, f)) });
+      for (const f of CRDT.conflictFields(e, LWW[type])) out.push({ key: `${type}:${id}:${f}`, type, id, field: f, e, options: CRDT.distinct(CRDT.siblings(e, f)) });
     }
     const at = c => Math.max(...c.options.map(o => o.at));
     return out.sort((a, b) => at(b) - at(a));
@@ -504,13 +586,14 @@ function resolveConflict(c, value) {
 }
 
 /* ---------- まとめて書き出し・取り込み ---------- */
-function bundle() {
-  return { app: 'TaskClockTeam', schema: 1, exportedAt: new Date().toISOString(), dev: store.dev, teamId: store.settings.teamId, ents: Object.fromEntries(TYPES.map(t => [t, [...store.ents[t].values()]])), recs: [...store.recs.values()] };
+function bundle(sid = scope()) {
+  const own = m => [...m.values()].filter(e => (e.sp || '') === sid);
+  return { app: 'TaskClockTeam', schema: 1, exportedAt: new Date().toISOString(), dev: store.dev, teamId: teamIdOf(sid), ents: Object.fromEntries(TYPES.map(t => [t, own(store.ents[t])])), recs: own(store.recs) };
 }
-function mergeBundle(b) {
+function mergeBundle(b, sid = scope()) {
   const res = { ents: 0, recs: 0 };
-  for (const t of TYPES) for (const e of Array.isArray(b.ents?.[t]) ? b.ents[t] : []) if (mergeEnt(t, e)) res.ents++;
-  for (const r of Array.isArray(b.recs) ? b.recs : []) if (mergeRecord(r)) res.recs++;
+  for (const t of TYPES) for (const e of Array.isArray(b.ents?.[t]) ? b.ents[t] : []) if (mergeEnt(t, e, sid)) res.ents++;
+  for (const r of Array.isArray(b.recs) ? b.recs : []) if (mergeRecord(r, sid)) res.recs++;
   return res;
 }
 /* 個人版 Task Clock の JSON を自分のデータとして取り込む（何度取り込んでも重複しない） */
@@ -520,7 +603,7 @@ function importTaskClock(d) {
   for (const x of d.tasks || []) if (ok(x.id) && !store.ents.task.has(x.id)) {
     createEnt('task', { title: String(x.title || ''), projectId: ok(x.projectId) ? x.projectId : '', category: String(x.category || ''), tags: uniqTags(x.tags), state: STATES.includes(x.state) ? x.state : 'inbox', due: String(x.due || ''), review: String(x.review || ''), estimateMin: num(x.estimateMin), repeat: REPEAT_LABELS[x.repeat] ? x.repeat : '', note: String(x.note || ''), doneAt: x.done ? num(x.doneAt) || now() : 0, createdAt: num(x.createdAt) || now(), createdBy: me(), assigneeId: me(), kind: x.projectId ? '案件' : 'その他' }, x.id); t++;
   }
-  for (const x of d.records || []) if ((x.kind || x.recordKind) !== 'plan' && ok(x.id) && !store.recs.has(x.id)) if (putRecord({ ...x, memberId: me() })) r++;
+  for (const x of d.records || []) if ((x.kind || x.recordKind) !== 'plan' && ok(x.id) && !store.recs.has(x.id)) if (putRecord({ ...x, memberId: me(), taskId: store.ents.task.has(x.taskId) ? x.taskId : '' })) r++;
   return { p, t, r };
 }
 async function wipeAll() {

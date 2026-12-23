@@ -57,12 +57,14 @@
     <button data-view="report" data-full><i>▤</i>集計</button>
     <button data-view="settings"><i>⚙</i>設定</button>
   </nav>
+  <div id="teamBar" class="team-bar" hidden></div>
 </header>
 
 <main id="main">
   <section class="view active" id="view-home">
     <form class="capture" data-capture>
       <input name="q" autocomplete="off" aria-label="タスクを追加" placeholder="思いついたことを入力して Enter（例: 見積書作成 @A案件 #資料 ~30m ^12/18 !today）">
+      <select name="team" aria-label="登録先のチーム" title="登録先のチーム" hidden></select>
       <button class="btn primary">追加</button>
     </form>
     <div id="homeNotices"></div>
@@ -95,6 +97,7 @@
   <section class="view" id="view-tasks">
     <form class="capture" data-capture>
       <input name="q" autocomplete="off" aria-label="タスクを追加" placeholder="タスクを入力して Enter（@案件 #タグ ~想定 ^期限 %大分類 >担当 が使えます）">
+      <select name="team" aria-label="登録先のチーム" title="登録先のチーム" hidden></select>
       <button class="btn primary">追加</button>
       <button type="button" class="btn ghost" data-act="new-task">詳しく入力</button>
     </form>
@@ -104,6 +107,7 @@
       </div>
       <div class="filter-inline">
         <select id="taskScope" aria-label="担当で絞り込み"></select>
+        <select id="taskTeamFilter" aria-label="チームで絞り込み" hidden></select>
         <select id="taskKindFilter" aria-label="大分類で絞り込み"></select>
         <select id="taskProjectFilter" aria-label="案件で絞り込み"></select>
         <input id="taskSearch" type="search" placeholder="検索">
@@ -171,13 +175,14 @@
     <header><h3 id="taskDlgTitle">タスク</h3><button type="button" class="btn ghost icon" data-close aria-label="閉じる">×</button></header>
     <div class="dlg-body">
       <div id="taskDlgAlerts"></div>
+      <label class="field" id="taskTeamField" hidden>登録先のチーム <select name="team"></select></label>
       <label class="field">タスク名 <input name="title" required></label>
       <div class="grid-3" id="taskTopGrid">
         <label class="field">状態 <select name="state"><option value="inbox">Inbox</option><option value="next">Next</option><option value="waiting">Waiting（回答待ち）</option><option value="calendar">Calendar（日時固定）</option><option value="later">Later（中断・保留）</option></select></label>
         <label class="field"><span id="dueLbl">期限</span> <span class="row-gap nowrap"><input type="date" name="dueDate"><input type="time" name="dueTime" aria-label="時刻"></span></label>
         <label class="field">担当 <select name="who"></select></label>
-        <label class="field" id="doneDateField" title="後から完了にした時は、実際に終わった日に直してください。完了の件数・期限内の率・数量の集計はこの日で数えます" hidden>完了日 <input type="date" name="doneDate"></label>
       </div>
+      <div class="row-gap wrap" id="doneRow" hidden><label class="check" title="印を付けて「保存」すると完了になります。外して保存すると未完了に戻ります"><input type="checkbox" name="done"> 完了</label><label class="field inline" id="doneDateField" title="後から完了にした時は、実際に終わった日に直してください。完了の件数・期限内の率・数量の集計はこの日で数えます" hidden>完了日 <input type="date" name="doneDate"></label></div>
       <div class="row-gap wrap" id="groupOkRow"><label class="check" title="定例会などグループ全員の予定。担当者未定を問題として出しません。担当を選ぶとファシリテーター等として表示します"><input type="checkbox" name="groupOk"> グループ宛てで問題なし</label><label class="field inline" id="okGroupField">宛先のグループ <select name="okGroup"></select></label></div>
       <p class="muted small" id="whoHint"></p>
       <details class="dlg-sec" data-sec="work"><summary><b>数量・インプット・アウトプット</b><span class="sec-sum" id="sumWork"></span></summary>
@@ -348,12 +353,14 @@
 <script src="js/analysis.js"></script>
 <script src="js/sync.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/teams.js"></script>
 <script src="js/dialogs.js"></script>
 <script src="js/team.js"></script>
 <script src="js/report.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/csvio.js"></script>
 <script src="js/notify.js"></script>
+<script src="js/demo-teams.js"></script>
 <script src="js/demo.js"></script>
 <script src="js/app.js"></script>
 </body>

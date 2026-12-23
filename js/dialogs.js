@@ -1,7 +1,16 @@
 'use strict';
 /* ダイアログ：タスク・割当の調停・案件・メンバー・グループ・記録・選択 */
 
-const dlg = { taskId: null, projectId: null, memberId: null, groupId: null, recordId: null, color: 0, triage: null };
+const dlg = { taskId: null, projectId: null, memberId: null, groupId: null, recordId: null, color: 0, triage: null, sp: '' };
+/* 入力画面が開いている間は、その画面のチームを「今のチーム」として扱う */
+const TEAM_DLGS = ['taskDialog', 'triageDialog', 'projectDialog', 'memberDialog', 'groupDialog', 'recordDialog'];
+store.dialogScope = () => TEAM_DLGS.some(id => document.getElementById(id)?.open) ? dlg.sp : null;
+/* 入力画面をそのチームで組み立てる。見るだけのチームなら、保存などのボタンを出さない */
+function inDlg(formId, sid, fn) {
+  dlg.sp = sid;
+  const f = $('#' + formId); f.classList.toggle('ro', !canWriteTo(sid)); $('header', f).dataset.team = isMulti() ? teamName(sid) : '';
+  return within(sid, fn);
+}
 
 /* ---------- 行の追加・削除ができる欄 ---------- */
 const ROW_DEFS = {
@@ -51,18 +60,24 @@ function taskFormDirty(what) {
   if (!$('#taskDialog').open || taskFormSnap() === dlg.taskSnap) return false;
   toast(`変更がまだ保存されていません。保存してから${what}してください`); return true;
 }
-function openTaskDialog(id = null, defaults = {}) {
-  dlg.taskId = id;
+function openTaskDialog(id = null, defaults = {}, sid = null) {
+  const t = id ? getTask(id) : null; if (id && !t) return;
+  if (!t && !meIn(sid ?? scope())) sid = mainSid(); // 見るだけのチームには作れない
+  inDlg('taskForm', t ? spOf(t) : sid ?? scope(), () => openTaskDialogIn(id, defaults));
+}
+function openTaskDialogIn(id, defaults) {
+  dlg.taskId = id; renderDatalists();
   const t = id ? getTask(id) : normEnt('task', { state: 'next', assigneeId: me(), kind: cfg().kinds[0], ...defaults });
   if (!t) return;
-  if (id && !canEditTask(t)) { toast(outsideHidden(t) ? 'チーム外タスクの中身は、登録した本人だけが見られます' : 'チーム外タスクは、登録した本人だけが編集できます'); return; }
+  if (id && !canEditTask(t) && (canWriteTo(dlg.sp) || outsideHidden(t))) { toast(outsideHidden(t) ? 'チーム外タスクの中身は、登録した本人だけが見られます' : 'チーム外タスクは、登録した本人だけが編集できます'); return; }
   const f = $('#taskForm').elements;
+  $('#taskTeamField').hidden = !!id || myTeams().length < 2; f.team.innerHTML = options(myTeams().map(x => [spKey(x.sid), teamName(x.sid)]), spKey(dlg.sp));
   const kinds = [...new Set([...cfg().kinds, t.kind])].filter(Boolean);
   f.kind.innerHTML = options(kinds.map(k => [k, k]), t.kind);
   f.title.value = t.title; f.project.value = projectTitle(t.projectId); f.category.value = t.category;
   f.who.innerHTML = whoOptions(whoOf(t)); f.who.value = whoOf(t);
   f.dueDate.value = dueKey(t); f.dueTime.value = t.due.length > 10 ? t.due.slice(11, 16) : '';
-  $('#doneDateField').hidden = !t.doneAt; f.doneDate.max = todayKey(); f.doneDate.value = t.doneAt ? bizDayKey(t.doneAt) : '';
+  $('#doneRow').hidden = !id; f.done.checked = !!t.doneAt; $('#doneDateField').hidden = !t.doneAt; f.doneDate.max = todayKey(); f.doneDate.value = t.doneAt ? bizDayKey(t.doneAt) : '';
   f.state.value = t.state; f.estimate.value = estText(t.estimateMin); f.estDays.value = t.estDays || ''; f.progress.value = t.progress || '';
   f.groupOk.checked = !!t.groupOk; f.okGroup.innerHTML = options(allGroups().filter(g => activeOn(g) || g.id === t.groupId).map(g => [g.id, g.name]), t.groupId); f.okGroup.value = t.groupId || (whoOf(t).startsWith('g:') ? whoOf(t).slice(2) : myGroups()[0] || '');
   f.interrupt.checked = !id && !!defaults.interrupt; f.today.checked = isToday(t); f.outside.checked = !!t.outside;
@@ -87,12 +102,22 @@ function openTaskDialog(id = null, defaults = {}) {
   dlg.taskSnap = taskFormSnap();
   if (!id) setTimeout(() => f.title.focus(), 30);
 }
+/* 新しいタスクの登録先を変えた：担当・大分類・グループの候補をそのチームのものに入れ替える（案件は名前で探し直す） */
+function changeTaskTeam(sid) {
+  const f = $('#taskForm').elements, kind = f.kind.value;
+  inDlg('taskForm', sid, () => {
+    const ks = cfg().kinds; f.kind.innerHTML = options(ks.map(k => [k, k]), ks.includes(kind) ? kind : ks[0]);
+    f.who.innerHTML = whoOptions('m:' + me()); f.who.value = 'm:' + me();
+    f.groupOk.checked = false; f.okGroup.innerHTML = options(groups().map(g => [g.id, g.name]), myGroups()[0] || '');
+    renderDatalists(); updateTaskHints(); updateTaskSums(); placeCalFields();
+  });
+}
 const personLabel = id => maskBp(id) ? groupName(bpGroupsOf(id)[0]) || 'BP' : memberName(id) || '—';
 ACTIONS['edit-task'] = (el, id) => { if (!getTask(id)) return; closeDlg('projectDialog'); openTaskDialog(id); };
-ACTIONS['new-task'] = () => openTaskDialog();
+ACTIONS['new-task'] = () => openTaskDialog(null, {}, ui.view === 'tasks' && !taskOwn() ? viewSid() : mainSid());
 ACTIONS['copy-task'] = (el, id) => {
   const t = getTask(id); if (!t || !canEditTask(t) || taskFormDirty('コピー')) return;
-  openTaskDialog(null, copyFields(t));
+  openTaskDialog(null, copyFields(t), spOf(t));
   $('#taskDlgTitle').textContent = 'コピーして作成';
   $('#taskDlgAlerts').innerHTML = `<div class="inline-alert">「${esc(t.title)}」をコピーしました。期限・繰り返し・今日やる・進捗・アウトプットは空にしてあります。担当と中身を直して「保存」すると、新しいタスクになります（元のタスクは変わりません）。</div>`;
   setTimeout(() => $('#taskForm').elements.title.select(), 40);
@@ -140,21 +165,22 @@ async function submitTask() {
   if (f.estimate.value.trim() && !parseEstimate(f.estimate.value)) { toast('想定時間は 30m / 1.5h / 15h のように入力してください'); f.estimate.focus(); return; }
   const id = dlg.taskId, fields = taskFormFields(), today = f.today.checked, force = f.interrupt.checked;
   if (force) fields.interrupt = true;
-  // 完了日の直し：後から（代わりに）完了にした時に、実際に終わった日へ合わせる
-  const cur = id ? getTask(id) : null, dd = f.doneDate.value;
-  if (cur?.doneAt && dd && dd !== bizDayKey(cur.doneAt)) {
-    if (dd > todayKey()) { toast('完了日に先の日付は入れられません'); f.doneDate.focus(); return; }
-    fields.doneAt = Math.min(now(), parseDateKey(dd) + 12 * HOUR_MS);
-  }
+  // 完了：印を付けたら保存の後に完了にする（数量の確認・次回の作成は ✓ と同じ）。印を外したら未完了に戻す。完了日は実際に終わった日に直せる
+  const cur = id ? getTask(id) : null, done = !!cur && f.done.checked, finish = done && !cur.doneAt, dd = f.doneDate.value;
+  if (done && dd > todayKey()) { toast('完了日に先の日付は入れられません'); f.doneDate.focus(); return; }
+  const doneAt = dd && dd !== todayKey() ? Math.min(now(), parseDateKey(dd) + 12 * HOUR_MS) : now();
+  if (cur?.doneAt && !done) fields.doneAt = 0;
+  else if (cur?.doneAt && dd && dd !== bizDayKey(cur.doneAt)) fields.doneAt = doneAt;
   const save = (extra = []) => {
     const tid = id || addTask(fields).id;
     if (id) updateTask(id, fields);
     setToday(tid, today);
     extra.forEach(fn => fn(tid));
     commit(); closeDlg('taskDialog');
-    toast(id ? '保存しました' : `追加しました: ${fields.title}`);
+    if (finish) finishTask(tid, doneAt).then(() => { if (!getTask(tid)?.doneAt) toast('ほかの変更は保存しました（完了にはしていません）'); });
+    else toast(id ? fields.doneAt === 0 ? '保存し、未完了に戻しました' : '保存しました' : `追加しました: ${fields.title}`);
   };
-  if (needsTriage(id, fields, force)) openTriage({ taskId: id, fields, force, save }); else save();
+  if (!finish && needsTriage(id, fields, force)) openTriage({ taskId: id, fields, force, save }); else save();
 }
 
 /* ================= 割当の調停 =================
@@ -177,7 +203,8 @@ function needsTriage(taskId, fields, force) {
   const list = tasksForUnit(u).filter(t => t.id !== taskId);
   return worse(loadFor(u, tasksForUnit(u)), loadFor(u, [...list, previewTask(taskId, fields)]));
 }
-function openTriage(ctx) {
+function openTriage(ctx) { inDlg('triageForm', ctx.sp ?? dlg.sp, () => openTriageIn(ctx)); }
+function openTriageIn(ctx) {
   const u = unitOfFields(ctx.fields);
   dlg.triage = { ...ctx, u, others: tasksForUnit(u).filter(t => t.id !== ctx.taskId && t.state !== 'later').sort(taskSort), acts: new Map(), task: previewTask(ctx.taskId, ctx.fields) };
   const T = dlg.triage, day = dueKey(T.task) || todayKey();
@@ -237,7 +264,9 @@ function gauge(l) {
 }
 
 /* ================= 案件 ================= */
-function openProjectDialog(id = null) {
+function openProjectDialog(id = null) { const p = id ? getProject(id) : null; inDlg('projectForm', p ? spOf(p) : scope(), () => openProjectDialogIn(id)); }
+function openProjectDialogIn(id) {
+  renderDatalists();
   dlg.projectId = id || null;
   const p = id ? getProject(id) : normEnt('project', { color: listEnt('project').length % 8 }); if (!p) return;
   const f = $('#projectForm').elements;
@@ -276,7 +305,9 @@ function fmtDaysOff(list) {
   if (s) out.push(s === p ? s : `${s}～${p}`);
   return out.join('\n');
 }
-function openMemberDialog(id = null) {
+function openMemberDialog(id = null) { const m = id ? getMember(id) : null; inDlg('memberForm', m ? spOf(m) : scope(), () => openMemberDialogIn(id)); }
+function openMemberDialogIn(id) {
+  renderDatalists();
   dlg.memberId = id || null;
   const m = id ? getMember(id) : normEnt('member', {}); if (!m) return;
   const f = $('#memberForm').elements, c = cfg();
@@ -286,7 +317,7 @@ function openMemberDialog(id = null) {
   f.daysOff.value = fmtDaysOff(m.daysOff.filter(k => k >= addDaysKey(todayKey(), -31)));
   $('#memberGroups').innerHTML = allGroups().filter(g => activeOn(g) || m.groups.includes(g.id)).map(g => `<label class="check chip"><input type="checkbox" value="${esc(g.id)}" ${m.groups.includes(g.id) ? 'checked' : ''}>${esc(g.name)}</label>`).join('') || '<span class="muted">グループが未登録です（チーム › メンバー で登録できます）</span>';
   setRows('skills', m.skills);
-  $('#memberDeleteBtn').hidden = !id || id === me() || !canDelete(m);
+  $('#memberDeleteBtn').hidden = !id || isMe(id) || !canDelete(m);
   openDlg('memberDialog');
 }
 ACTIONS['edit-member'] = (el, id) => openMemberDialog(id || null);
@@ -300,7 +331,8 @@ function submitMember() {
   if (old) patchEnt('member', old.id, fields); else createEnt('member', { ...fields, no: nextMemberNo(), createdBy: me() });
   commit(); closeDlg('memberDialog');
 }
-function openGroupDialog(id = null) {
+function openGroupDialog(id = null) { const g = id ? getGroup(id) : null; inDlg('groupForm', g ? spOf(g) : scope(), () => openGroupDialogIn(id)); }
+function openGroupDialogIn(id) {
   dlg.groupId = id || null;
   const g = id ? getGroup(id) : normEnt('group', {}); if (!g) return;
   const f = $('#groupForm').elements; f.name.value = g.name; f.kind.value = g.kind; f.note.value = g.note; f.from.value = id ? spanFrom(g) : ''; f.to.value = id && spanTo(g) !== MAX_DAY ? spanTo(g) : '';
@@ -319,12 +351,17 @@ function submitGroup() {
 
 /* ================= 記録 ================= */
 function openRecordDialog(id = null, defaults = {}) {
+  const r = id ? getRecord(id) : null, mid = defaults.memberId; if (id && !r) return;
+  inDlg('recordForm', r ? spOf(r) : mid && !isMe(mid) ? spMember(mid) : mainSid(), () => openRecordDialogIn(id, defaults));
+}
+function openRecordDialogIn(id, defaults) {
+  renderDatalists();
   const r = id ? getRecord(id) : { taskId: '', levels: [], tags: [], startedAt: now() - HOUR_MS, endedAt: now(), note: '', memberId: me(), ...defaults };
   if (!r) return;
-  if (id ? !canEditRecord(r) : (r.memberId !== me() && !canProxyFor(r.memberId))) { toast(isOutsideRec(r) ? 'チーム外タスクの記録は、本人だけが直せます' : '他の人の記録は、本人（または代理できるサブリーダー以上・同じ会社のBP責任者）だけが直せます'); return; }
-  dlg.recordId = id; const mid = dlg.recMember = r.memberId || me(), isProxy = mid !== me();
+  if (id ? !canEditRecord(r) : (!isMe(r.memberId) && !canProxyFor(r.memberId))) { toast(isOutsideRec(r) ? 'チーム外タスクの記録は、本人だけが直せます' : '他の人の記録は、本人（または代理できるサブリーダー以上・同じ会社のBP責任者）だけが直せます'); return; }
+  dlg.recordId = id; const mid = dlg.recMember = r.memberId || me(), isProxy = !isMe(mid), tn = t => !isProxy && isMulti() ? `［${teamName(spOf(t))}］` : '';
   const f = $('#recordForm').elements;
-  f.taskId.innerHTML = '<option value="">（未割当）</option>' + recTaskGroups(mid, r.taskId).map(([label, ts]) => `<optgroup label="${esc(label)}">${options(ts.map(t => [t.id, `${projectTitle(t.projectId) ? projectTitle(t.projectId) + ' › ' : ''}${taskTitle(t)}${label.startsWith('ほか') ? `（${assigneeLabel(t)}）` : ''}`]), r.taskId)}</optgroup>`).join('');
+  f.taskId.innerHTML = '<option value="">（未割当）</option>' + recTaskGroups(mid, r.taskId).map(([label, ts]) => `<optgroup label="${esc(label)}">${options(ts.map(t => [t.id, `${tn(t)}${projectTitle(t.projectId) ? projectTitle(t.projectId) + ' › ' : ''}${taskTitle(t)}${label.startsWith('ほか') ? `（${assigneeLabel(t)}）` : ''}`]), r.taskId)}</optgroup>`).join('');
   f.label.value = getTask(r.taskId) ? '' : r.levels.filter(Boolean).join(' › '); f.tags.value = r.tags.join(' ');
   f.date.value = dateKey(r.startedAt); f.start.value = toTimeInput(r.startedAt); f.end.value = toTimeInput(r.endedAt); f.note.value = r.note;
   $('#recordDlgTitle').textContent = (id ? '記録を編集' : '記録を手入力') + (isProxy ? `（代理：${memberName(mid)}さんの分）` : ''); $('#recordDeleteBtn').hidden = !id;
@@ -342,7 +379,7 @@ function updateRecDur() { const tid = $('#recordForm').elements.taskId.value; if
 function submitRecord() {
   const f = $('#recordForm').elements, [s, e] = recFormTimes(); if (!Number.isFinite(e - s)) return;
   const fields = { taskId: f.taskId.value, levels: f.taskId.value ? [] : [f.label.value.trim() || QUICK_LEVEL], tags: parseTagText(f.tags.value), startedAt: s, endedAt: e, note: f.note.value, qty: readQty($('#recQty')) };
-  const mid = dlg.recMember || me(), proxyBy = mid !== me() ? me() : '';
+  const mid = dlg.recMember || me(), proxyBy = isMe(mid) ? '' : me();
   if (dlg.recordId) { const old = getRecord(dlg.recordId); store.onRecordChange?.(old); updateRecord(dlg.recordId, { ...fields, proxyBy: proxyBy || old.proxyBy }); } else putRecord({ ...fields, memberId: mid, source: proxyBy ? 'proxy' : 'manual', proxyBy });
   if (proxyBy) toast(`${memberName(mid)}さんの記録を代理で保存しました`);
   commit(); closeDlg('recordDialog');
@@ -360,15 +397,15 @@ function pickTask(ctx) {
 function renderPickList() {
   const q = $('#pickSearch').value.trim(), k = cmpKey(q);
   const match = t => t && !t.doneAt && (!k || cmpKey([t.title, t.category, t.kind, projectTitle(t.projectId), ...t.tags].join(' ')).includes(k));
-  const mine = openTasks().filter(t => isMine(t) || isMyGroupTask(t));
-  const recent = [...new Set((idx.byMember.get(me()) || []).slice().sort((a, b) => b.startedAt - a.startedAt).slice(0, 60).map(r => r.taskId))].slice(0, 8).map(getTask);
-  const sections = [['最近の記録', recent.filter(match)], ['Today', mine.filter(t => isToday(t) && match(t))], ['Next', mine.filter(t => t.state === 'next' && match(t))], ['自分のその他', mine.filter(match)], ['チームのタスク', k ? openTasks().filter(match) : []]];
+  const open = allOpenTasks(), mine = open.filter(t => isMine(t) || isMyGroupTask(t));
+  const recent = [...new Set(recsOfMember('*').slice().sort((a, b) => b.startedAt - a.startedAt).slice(0, 60).map(r => r.taskId))].slice(0, 8).map(getTask);
+  const sections = [['最近の記録', recent.filter(match)], ['Today', mine.filter(t => isToday(t) && match(t))], ['Next', mine.filter(t => t.state === 'next' && match(t))], ['自分のその他', mine.filter(match)], ['チームのタスク', k ? open.filter(match) : []]];
   const seen = new Set(); let html = '';
   for (const [label, list] of sections) {
     const items = list.filter(t => !seen.has(t.id)).slice(0, 15); items.forEach(t => seen.add(t.id));
-    if (items.length) html += `<h4>${label}</h4>` + items.map(t => `<button type="button" data-pick="${esc(t.id)}" style="--pc:${projColor(t.projectId)}">${esc(t.title)}<small>${esc([projectTitle(t.projectId), t.category, isMine(t) ? '' : assigneeLabel(t)].filter(Boolean).join(' › '))}</small></button>`).join('');
+    if (items.length) html += `<h4>${label}</h4>` + items.map(t => `<button type="button" data-pick="${esc(t.id)}" style="--pc:${projColor(t.projectId)}">${esc(t.title)}<small>${esc([isMulti() && teamName(spOf(t)), projectTitle(t.projectId), t.category, isMine(t) ? '' : assigneeLabel(t)].filter(Boolean).join(' › '))}</small></button>`).join('');
   }
-  $('#pickList').innerHTML = html + (q ? `<button type="button" class="pick-new" data-pick-new>＋ 新しいタスク「${esc(q)}」を作って割り当て<small>@案件 #タグ %大分類 も使えます</small></button>` : '') || '<div class="empty">タスクがありません。上に名前を入力すると新規作成できます</div>';
+  $('#pickList').innerHTML = html + (q ? `<button type="button" class="pick-new" data-pick-new>＋ 新しいタスク「${esc(q)}」を作って割り当て<small>${isMulti() ? `${esc(teamName(mainSid()))} に作ります　` : ''}@案件 #タグ %大分類 も使えます</small></button>` : '') || '<div class="empty">タスクがありません。上に名前を入力すると新規作成できます</div>';
 }
 function choosePick(id) { const c = pickCtx; pickCtx = null; closeDlg('pickDialog'); c?.onPick(id); }
 
@@ -387,7 +424,7 @@ function settlePrompt(v) { const r = promptResolve; promptResolve = null; r?.(v)
 /* ================= 結線 ================= */
 function bindDialogs() {
   document.addEventListener('click', e => { const c = e.target.closest('[data-close]'); if (c) c.closest('dialog').close(); });
-  const submit = (id, fn) => $('#' + id).addEventListener('submit', e => { e.preventDefault(); fn(); });
+  const submit = (id, fn) => $('#' + id).addEventListener('submit', e => { e.preventDefault(); if (e.target.classList.contains('ro')) { toast(RO_MSG); return; } fn(); });
   submit('taskForm', submitTask); submit('triageForm', submitTriage); submit('projectForm', submitProject); submit('memberForm', submitMember); submit('groupForm', submitGroup); submit('recordForm', submitRecord);
   // 行
   document.addEventListener('click', e => {
@@ -398,8 +435,9 @@ function bindDialogs() {
     if (est) { $('#taskForm').elements.estimate.value = estText(+est.dataset.est); }
   });
   $('#taskForm').addEventListener('change', e => {
-    const f = $('#taskForm').elements; // 繰り返しは日付が無いと保存できないので、空なら今日を入れる
+    const f = $('#taskForm').elements; if (e.target === f.team) { changeTaskTeam(spFrom(f.team.value)); return; } // 繰り返しは日付が無いと保存できないので、空なら今日を入れる
     if (e.target === f.repeat && f.repeat.value && !f.dueDate.value) { f.dueDate.value = todayKey(); toast(`繰り返しには${f.state.value === 'calendar' ? '開始日' : '期限'}が要るので、今日を入れました`); }
+    if (e.target === f.done) { $('#doneDateField').hidden = !f.done.checked; if (f.done.checked && !f.doneDate.value) f.doneDate.value = todayKey(); }
     updateTaskHints(); updateTaskSums(); placeCalFields();
   });
 
@@ -419,7 +457,7 @@ function bindDialogs() {
   // 案件
   $('#colorPick').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { dlg.color = +b.dataset.color; $$('#colorPick button').forEach(x => x.classList.toggle('active', x === b)); } });
   $('#projectDeleteBtn').onclick = () => { const p = getProject(dlg.projectId); if (p && confirm(`案件「${p.title}」を削除しますか？（タスクと実績は残り、案件なしになります）`)) { removeEnt('project', p.id); commit(); closeDlg('projectDialog'); undoDelete('project', p.id, p.title); } };
-  $('#projectAddTaskBtn').onclick = () => { const projectId = dlg.projectId; closeDlg('projectDialog'); openTaskDialog(null, { projectId }); };
+  $('#projectAddTaskBtn').onclick = () => { const projectId = dlg.projectId, sp = dlg.sp; closeDlg('projectDialog'); openTaskDialog(null, { projectId }, sp); };
   $('#memberDeleteBtn').onclick = () => { const m = getMember(dlg.memberId); if (m && confirm(`${m.name} を削除しますか？\n実績は残ります。チームを離れる場合は、削除せず「退場日」を入れることをおすすめします。`)) { removeEnt('member', m.id); commit(); closeDlg('memberDialog'); undoDelete('member', m.id, m.name); } };
   $('#groupDeleteBtn').onclick = () => { const g = getGroup(dlg.groupId); if (g && confirm(`「${g.name}」を削除しますか？`)) { removeEnt('group', g.id); commit(); closeDlg('groupDialog'); undoDelete('group', g.id, g.name); } };
   $('#recordForm').addEventListener('input', updateRecDur);
@@ -429,7 +467,7 @@ function bindDialogs() {
   $('#pickSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ($('#pickList [data-pick]') || $('#pickList [data-pick-new]'))?.click(); } });
   $('#pickList').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.hasAttribute('data-pick-new')) { const c = parseCapture($('#pickSearch').value); const t = addTask({ ...c.fields, title: c.fields.title || $('#pickSearch').value.trim() }); commit(); choosePick(t.id); }
+    if (b.hasAttribute('data-pick-new')) { const t = within(mainSid(), () => { const c = parseCapture($('#pickSearch').value); return addTask({ ...c.fields, title: c.fields.title || $('#pickSearch').value.trim() }); }); commit(); choosePick(t.id); }
     else choosePick(b.dataset.pick);
   });
   // 汎用
