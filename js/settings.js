@@ -82,7 +82,8 @@ function renderSyncChip() {
   const names = k => isMulti() ? `「${ys.filter(y => y.S.status === k).map(y => teamName(y.sid)).join('」「')}」の` : '', my = meIn(mainSid());
   const [txt, cls] = DEMO ? [`お試し：${memberName(my)}（${(DEMO_VIEWS.find(v => v[0] === my) || [])[1] || ROLE_LABELS[getMember(my)?.role] || ''}）`, ''] : !S.dir ? ['共有なし', 'warn'] : S.status === 'ask' ? ['要接続', 'warn'] : S.status === 'error' ? ['同期エラー', 'danger'] : S.busy && !S.lastAt ? ['読み込み中…', ''] : [`同期 ${S.lastAt ? fmtTime(S.lastAt) : ''}`, 'ok'];
   const busy = ys.some(y => y.S.busy && y.S.dir), first = ys.some(y => y.S.busy && y.S.dir && y.S.first);
-  el.innerHTML = (busy ? '<span class="spinner" aria-hidden="true"></span> ' : '') + esc(txt); el.className = 'chip chip-btn ' + cls; el.title = DEMO ? 'クリックで視点を切り替え' : S.error || 'クリックで今すぐ同期';
+  // 印の場所はいつも空けておく（同期のたびに幅が変わると、隣のボタンが動いてちらつく）
+  setHtml(el, `<span class="sync-mark" aria-hidden="true">${busy ? '<i class="spinner"></i>' : cls === 'ok' ? '✓' : cls ? '!' : '•'}</span><span>${esc(txt)}</span>`); el.className = 'chip chip-btn ' + cls; el.title = DEMO ? 'クリックで視点を切り替え' : S.error || 'クリックで今すぐ同期';
   const b = $('#banner');
   const html = S.status === 'ask' ? `<span>📁 ${esc(names('ask'))}共有フォルダへの接続が切れています。チームの更新が届かず、自分の実績も共有されません。</span><button class="btn primary small" data-act="sync-now">つなぐ</button>`
     : S.status === 'error' ? `<span>⚠ ${esc(names('error'))}同期ができません：${esc(S.error)}　記録はこのPCに保存されているので、作業は続けられます。</span><button class="btn small" data-act="sync-now">再試行</button>`

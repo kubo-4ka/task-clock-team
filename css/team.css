@@ -3,6 +3,8 @@ main { max-width: 1480px; }
 .brand-team { color: var(--accent); }
 .chip-btn { cursor: pointer; font: inherit; font-size: 11px; padding: 3px 10px; }
 .chip-btn:hover { border-color: var(--accent); }
+#syncChip { min-width: 100px; justify-content: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sync-mark { display: inline-flex; width: 12px; height: 12px; flex: none; align-items: center; justify-content: center; line-height: 1; }
 .nowrap { white-space: nowrap; flex-wrap: nowrap; }
 .grow { flex: 1 1 160px; min-width: 0; }
 .mt { margin-top: 12px; }
@@ -183,7 +185,9 @@ table.grid tr.grp-top td { border-top: 2px solid var(--line); }
 .su-list .link { text-align: left; }
 #doneRow { min-height: 38px; } #doneDateField { display: flex; flex-direction: row; align-items: center; gap: 8px; margin-left: 8px; white-space: nowrap; } #doneDateField input { width: auto; }
 .su-fold > summary { margin: 4px 0 2px; font-weight: 600; }
-.su-fold > .su-list { margin-left: 12px; }
+.su-fold > .su-proj { margin-left: 12px; }
+.su-proj { border-left: 3px solid var(--pc); padding-left: 8px; margin: 4px 0 8px; }
+.su-proj-h { display: flex; gap: 8px; align-items: baseline; font-size: 12px; margin-bottom: 2px; }
 
 .member-sec { margin: 14px 0 6px; font-size: 14px; }
 
