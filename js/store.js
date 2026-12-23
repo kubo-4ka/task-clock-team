@@ -1,7 +1,7 @@
 'use strict';
 /* データ層：チームの共有データ（IndexedDB）と、この端末だけの設定（localStorage） */
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const NS = DEMO ? 'taskClockTeamDemo' : 'taskClockTeam';
 const LS_SETTINGS = NS + '.settings', LS_TIMER = NS + '.timer';
@@ -29,7 +29,7 @@ const DEFAULTS = {
   project: { title: '', code: '', formal: '', tags: [], color: 0, note: '', archived: false, due: '', budgetMin: 0, leaderId: '', createdAt: 0, del: false },
   task: {
     title: '', kind: '案件', projectId: '', category: '', tags: [], note: '', state: 'inbox', priority: 'mid',
-    assigneeId: '', groupId: '', start: '', due: '', estimateMin: 0, estDays: 0, progress: 0, repeat: '', review: '',
+    assigneeId: '', groupId: '', start: '', due: '', estimateMin: 0, estDays: 0, progress: 0, repeat: '', repeatDays: '', usualTime: '', review: '',
     quants: [], inputs: [], outputs: [], issue: null, held: null, dueLog: [], interrupt: false, outside: false, groupOk: false,
     doneAt: 0, createdAt: 0, createdBy: '', assignedAt: 0, assignedBy: '', del: false
   },
@@ -50,7 +50,7 @@ const LWW = {
 };
 const FIELD_LABELS = {
   title: '名前', name: '名前', kind: '大分類', projectId: '案件', category: '工程・分類', tags: 'タグ', note: 'メモ', state: '状態', priority: '優先度', assigneeId: '担当者', groupId: '担当グループ',
-  start: '着手予定', due: '期限', estimateMin: '想定時間', estDays: '想定日数', progress: '進捗', repeat: '繰り返し', review: '確認日', quants: '数量', inputs: 'インプット', outputs: 'アウトプット',
+  start: '着手予定', due: '期限', estimateMin: '想定時間', estDays: '想定日数', progress: '進捗', repeat: '繰り返し', repeatDays: '繰り返しの曜日', usualTime: 'いつもの時刻', review: '確認日', quants: '数量', inputs: 'インプット', outputs: 'アウトプット',
   issue: '課題・詰まり', doneAt: '完了', dueLog: '期限の変更履歴', del: '削除', groups: '所属', role: '役割', mainWork: 'メイン担当', skills: '経験分野', certs: '資格', capMin: '1日の稼働時間', teamPct: 'チームに関わる割合', outside: 'チーム外', overPct: '過負荷の閾値', underPct: '不足の閾値',
   daysOff: '休暇', active: '在籍', groupOk: 'グループ宛てで問題なし', code: '識別コード', formal: '正式名称', from: '参画・開始日', to: '退場・終了日', no: '番号', archived: 'アーカイブ', budgetMin: '予算工数', leaderId: '責任者', color: '色', baseMinutes: '基準時間', offWeekdays: '休みの曜日', nationalHolidays: '祝日', holidays: '休日一覧', kinds: '大分類の一覧', units: '単位の一覧', categories: '工程の一覧', process: '開発の進め方',
   windowDays: '負荷を見る日数', staleDays: '放置とみなす日数', issueDays: '課題長期化の日数', groupWaitDays: '未割当の日数', silentHours: '未更新とみなす時間', monthOverLimitHours: '月の時間外の上限', bpAggregate: 'BPの会社単位表示', createdBy: '登録者'
@@ -394,10 +394,40 @@ const baseSecOf = key => isWorkday(key) ? cfg().baseMinutes * 60 : 0;
 const teamPctOf = m => Math.min(100, Math.max(0, num(m.teamPct, 100)));
 const memberCap = m => Math.round((m.capMin || cfg().baseMinutes) * teamPctOf(m) / 100);
 const memberCapOn = (m, key) => isWorkday(key) && !m.daysOff.includes(key) && activeOn(m, key) ? memberCap(m) : 0;
-function nextOccurrence(due, repeat) {
-  const base = parseLocalDateTime(due);
+/* 毎週の曜日は「1@09:00,3@10:00,skip」の形で持つ（0=日。時刻は省略可。skip は休日に当たる回を飛ばす）。空なら期日と同じ曜日だけ。
+ * usualTime は、時刻を今回だけ変えた時の「いつもの時刻」（曜日を選んだ繰り返しでは、曜日ごとの時刻がいつもの時刻になる） */
+const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0];
+function parseRepeatDays(s) {
+  const days = new Map();
+  for (const m of String(s || '').matchAll(/(?:^|,)([0-6])(?:@((?:[01]\d|2[0-3]):[0-5]\d))?(?=,|$)/g)) days.set(+m[1], m[2] || '');
+  return { days, skip: days.size > 0 && /,skip$/.test(s) };
+}
+const formatRepeatDays = ({ days, skip }) => days.size ? [...WEEK_ORDER.filter(w => days.has(w)).map(w => w + (days.get(w) ? '@' + days.get(w) : '')), ...(skip ? ['skip'] : [])].join(',') : '';
+const repeatDaysOf = t => parseRepeatDays(t.repeat === 'weekly' ? t.repeatDays : '');
+/* 表示用。times なら時刻と休日の扱いまで書く */
+function repeatText(t, times = false) {
+  const { days, skip } = repeatDaysOf(t), label = REPEAT_LABELS[t.repeat] || '';
+  if (!days.size) return label;
+  return `${label} ${WEEK_ORDER.filter(w => days.has(w)).map(w => WEEKDAYS[w] + (times ? days.get(w) : '')).join('・')}${times && skip ? '（休日を除く）' : ''}`;
+}
+/* 今回だけ時刻を変えてある時の、いつもの時刻（変えていなければ ''） */
+function onceUsual(t) {
+  if (!t.repeat || !t.due || t.due.length <= 10) return '';
+  const { days } = repeatDaysOf(t), usual = days.size ? days.get(new Date(parseDateKey(t.due.slice(0, 10))).getDay()) || '' : t.usualTime;
+  return usual === t.due.slice(11, 16) ? '' : usual || '';
+}
+function nextOccurrence(t, due = t.due) {
+  const base = parseLocalDateTime(due), repeat = t.repeat;
   if (Number.isNaN(base)) return '';
-  const time = due.length > 10 ? due.slice(10) : '';
+  const time = due.length > 10 ? due.slice(10) : '', { days, skip } = repeatDaysOf(t);
+  if (days.size) {
+    // 休みの曜日をわざわざ選んである時は飛ばさない（飛ばすのは祝日・登録した休日だけ）
+    const off = (k, wd) => { const h = holidayName(k); return h && h !== WEEKDAYS[wd] + '曜'; };
+    for (const sk of skip ? [true, false] : [false]) for (let i = 1; i <= 60; i++) {
+      const d = addDays(parseDateKey(due.slice(0, 10)), i), wd = new Date(d).getDay(), k = dateKey(d);
+      if (days.has(wd) && !(sk && off(k, wd))) return k + (days.get(wd) ? 'T' + days.get(wd) : time);
+    }
+  }
   let d = new Date(base);
   const step = () => {
     if (repeat === 'monthly') { const day = new Date(base).getDate(); d = new Date(d.getFullYear(), d.getMonth() + 1, 1); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); }
@@ -405,7 +435,13 @@ function nextOccurrence(due, repeat) {
   };
   step();
   if (repeat === 'weekday') for (let i = 0; i < 30 && !isWorkday(dateKey(d.getTime())); i++) step();
-  return dateKey(d.getTime()) + time;
+  return dateKey(d.getTime()) + (time && t.usualTime ? 'T' + t.usualTime : time);
+}
+/* 「月水金」→ 毎週の曜日。初回は今日以降で最初の曜日 */
+function repeatFromWord(s) {
+  if (!/^[月火水木金土日]+$/.test(s)) return null;
+  const days = new Map([...s].map(c => [WEEKDAYS.indexOf(c), ''])), r = { repeat: 'weekly', repeatDays: formatRepeatDays({ days, skip: days.size > 1 }) };
+  return { ...r, first: nextOccurrence({ ...r, due: dateKey(addDays(parseDateKey(todayKey()), -1)) }) };
 }
 
 /* ---------- メンバー番号：別々のPCで同時に登録して重なったら、後から登録した側を振り直す ---------- */
@@ -465,19 +501,19 @@ function splitTaskIn(t, id, n, even) {
 }
 const nextOccId = (t, due) => (t.id.split('-')[0] + '-' + due.replace(/\D/g, '')).slice(0, 64);
 function dropUntouchedSpawn(t) {
-  const due = t.repeat && t.due && nextOccurrence(t.due, t.repeat); if (!due) return;
+  const due = t.repeat && t.due && nextOccurrence(t); if (!due) return;
   const s = store.ents.task.get(nextOccId(t, due));
   if (s && !s.del && !s.doneAt && !taskActualSec(s.id)) removeEnt('task', s.id);
 }
 function spawnNext(t) {
   if (!t.repeat || !t.due) return '';
-  const due = nextOccurrence(t.due, t.repeat); if (!due) return '';
+  const due = nextOccurrence(t); if (!due) return '';
   const { id, m, del, doneAt, progress, issue, held, dueLog, createdAt, assignedAt, start, ...rest } = t;
   // 両方のPCで同時に完了しても次回が二重にならないよう、IDを元タスク＋日付から決める
   const nid = nextOccId(t, due);
   const old = store.ents.task.get(nid);
   if (old) { if (old.del) restoreEnt('task', nid); return nid; }
-  return createEnt('task', { ...rest, due, quants: t.quants.map(q => ({ ...q, done: 0 })), inputs: structuredClone(t.inputs), outputs: [] }, nid).id;
+  return createEnt('task', { ...rest, due, usualTime: '', quants: t.quants.map(q => ({ ...q, done: 0 })), inputs: structuredClone(t.inputs), outputs: [] }, nid).id;
 }
 /* 日時固定（Calendar）の繰り返しは、過ぎた回を次回へ送る。自分が持っているものだけ */
 function rollRecurring() {
@@ -485,8 +521,8 @@ function rollRecurring() {
   for (const t of allOpenTasks()) {
     if (!t.repeat || !t.due || t.state !== 'calendar' || !(isMine(t) || (!t.assigneeId && isMe(t.createdBy)))) continue;
     let due = t.due, guard = 0;
-    while (due.slice(0, 10) < today && guard++ < 400) due = within(spOf(t), () => nextOccurrence(due, t.repeat));
-    if (due !== t.due) { patchEnt('task', t.id, { due }); n++; }
+    while (due.slice(0, 10) < today && guard++ < 400) due = within(spOf(t), () => nextOccurrence(t, due));
+    if (due !== t.due) { patchEnt('task', t.id, t.usualTime ? { due, usualTime: '' } : { due }); n++; }
   }
   return n;
 }
@@ -601,7 +637,7 @@ function importTaskClock(d) {
   const ok = id => /^[\w-]{1,64}$/.test(id || ''); let p = 0, t = 0, r = 0;
   for (const x of d.projects || []) if (ok(x.id) && !store.ents.project.has(x.id)) { createEnt('project', { title: String(x.title || ''), tags: uniqTags(x.tags), color: num(x.color), note: String(x.note || ''), archived: !!x.archived }, x.id); p++; }
   for (const x of d.tasks || []) if (ok(x.id) && !store.ents.task.has(x.id)) {
-    createEnt('task', { title: String(x.title || ''), projectId: ok(x.projectId) ? x.projectId : '', category: String(x.category || ''), tags: uniqTags(x.tags), state: STATES.includes(x.state) ? x.state : 'inbox', due: String(x.due || ''), review: String(x.review || ''), estimateMin: num(x.estimateMin), repeat: REPEAT_LABELS[x.repeat] ? x.repeat : '', note: String(x.note || ''), doneAt: x.done ? num(x.doneAt) || now() : 0, createdAt: num(x.createdAt) || now(), createdBy: me(), assigneeId: me(), kind: x.projectId ? '案件' : 'その他' }, x.id); t++;
+    createEnt('task', { title: String(x.title || ''), projectId: ok(x.projectId) ? x.projectId : '', category: String(x.category || ''), tags: uniqTags(x.tags), state: STATES.includes(x.state) ? x.state : 'inbox', due: String(x.due || ''), review: String(x.review || ''), estimateMin: num(x.estimateMin), repeat: REPEAT_LABELS[x.repeat] ? x.repeat : '', repeatDays: x.repeat === 'weekly' ? formatRepeatDays(parseRepeatDays(x.repeatDays)) : '', usualTime: String(x.usualTime || ''), note: String(x.note || ''), doneAt: x.done ? num(x.doneAt) || now() : 0, createdAt: num(x.createdAt) || now(), createdBy: me(), assigneeId: me(), kind: x.projectId ? '案件' : 'その他' }, x.id); t++;
   }
   for (const x of d.records || []) if ((x.kind || x.recordKind) !== 'plan' && ok(x.id) && !store.recs.has(x.id)) if (putRecord({ ...x, memberId: me(), taskId: store.ents.task.has(x.taskId) ? x.taskId : '' })) r++;
   return { p, t, r };

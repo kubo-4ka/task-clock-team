@@ -90,6 +90,17 @@ async function readCsvFile(file) {
   return { rows, enc };
 }
 
+/* 繰り返しの欄：「毎週 月・水10:00・金（休日を除く）」も受ける（書き出しと同じ形） */
+function parseRepeatCell(s) {
+  const v = nfkc(s); if (/^(なし|-)$/.test(v)) return { repeat: '', repeatDays: '' };
+  if (/^毎週/.test(v)) {
+    const body = v.slice(2).replace(/\(?\s*(休日|祝日)[^)]*\)?/, ''), re = /([日月火水木金土])(?:曜日?)?\s*(\d{1,2}:\d{2})?/g;
+    const days = new Map([...body.matchAll(re)].map(m => [WEEKDAYS.indexOf(m[1]), (m[2] || '').padStart(m[2] ? 5 : 0, '0')]));
+    return body.replace(re, '').replace(/[\s・、,()]/g, '') ? null : { repeat: 'weekly', repeatDays: formatRepeatDays({ days, skip: /休日|祝日/.test(v) }) };
+  }
+  const k = byLabel(REPEAT_LABELS, v); return k ? { repeat: k, repeatDays: '' } : null;
+}
+
 /* ---------- 1行ずつ確かめて、変更内容を作る ---------- */
 const findGroup = name => { const k = cmpKey(name); return allGroups().find(g => cmpKey(g.name) === k); };
 const findMember = name => { const k = cmpKey(name), n = cell(name).toUpperCase(); return listEnt('member').find(m => cmpKey(m.name) === k || memberNo(m) === n); };
@@ -174,7 +185,7 @@ function planRow(type, get, f, errs, ctx) {
     const es = get('estimate'); if (es) set('estimateMin', parseHoursCell(es), `想定時間「${es}」が時間ではありません（1.5 や 1:30）`);
     const ed = get('estDays'); if (ed) { const d = parseFloat(ed); Number.isFinite(d) ? (f.estimateMin = Math.round(d * cfg().baseMinutes)) : errs.push(`想定工数（人日）「${ed}」が数ではありません`); }
     const pg = get('progress'); if (pg) { const v = parsePctCell(pg); set('progress', v === null || v < 0 || v > 100 ? null : v, `進捗「${pg}」は 0～100 で入れてください`); }
-    const rp = get('repeat'); if (rp) set('repeat', /^(なし|-)$/.test(rp) ? '' : byLabel(REPEAT_LABELS, rp) || null, `繰り返し「${rp}」が分かりません（毎日／勤務日ごと／毎週／毎月）`);
+    const rp = get('repeat'); if (rp) { const r = parseRepeatCell(rp); r ? Object.assign(f, r) : errs.push(`繰り返し「${rp}」が分かりません（毎日／勤務日ごと／毎週／毎週 月・水10:00／毎月）`); };
     if (get('outside')) f.outside = parseBool(get('outside'));
     if (get('groupOk')) f.groupOk = parseBool(get('groupOk'));
     if (get('tags')) f.tags = parseTagText(get('tags'));
@@ -191,7 +202,7 @@ function csvRowsOf(type) {
   if (type === 'group') return [head, ...allGroups().map(g => [g.id, g.name, GROUP_KIND_LABELS[g.kind] || g.kind, g.from, g.to === MAX_DAY ? '' : g.to, g.note])];
   if (type === 'member') return [head, ...listEnt('member').sort((a, b) => a.no - b.no).map(m => [m.id, memberNo(m), m.name, ROLE_LABELS[m.role] || m.role, m.groups.map(groupName).filter(Boolean).join(';'), m.mainWork, m.skills.map(s => s.years ? `${s.name}:${s.years}` : s.name).join(';'), m.certs.join(';'), hoursOut(m.capMin), m.teamPct, m.from, m.to === MAX_DAY ? '' : m.to, m.note])];
   if (type === 'project') return [head, ...projects().map(p => [p.id, p.title, p.code, p.formal, p.due, hoursOut(p.budgetMin), memberName(p.leaderId), p.tags.join(' '), p.archived ? '○' : '', p.note])];
-  return [head, ...tasks().filter(t => !outsideHidden(t)).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja') || (a.start || a.due || '9').localeCompare(b.start || b.due || '9')).map(t => [t.id, getProject(t.projectId)?.code || projectTitle(t.projectId), t.title, t.kind, t.category, t.assigneeId || t.groupId ? (t.assigneeId ? assigneeLabel(t) : groupName(t.groupId)) : '', t.doneAt ? '完了' : STATE_LABELS[t.state], PRIORITY_LABELS[t.priority], t.start, t.due, hoursOut(t.estimateMin), t.progress || '', t.repeat ? REPEAT_LABELS[t.repeat] || '' : '', t.outside ? '○' : '', t.groupOk ? '○' : '', t.tags.join(' '), t.note])];
+  return [head, ...tasks().filter(t => !outsideHidden(t)).sort((a, b) => projectTitle(a.projectId).localeCompare(projectTitle(b.projectId), 'ja') || (a.start || a.due || '9').localeCompare(b.start || b.due || '9')).map(t => [t.id, getProject(t.projectId)?.code || projectTitle(t.projectId), t.title, t.kind, t.category, t.assigneeId || t.groupId ? (t.assigneeId ? assigneeLabel(t) : groupName(t.groupId)) : '', t.doneAt ? '完了' : STATE_LABELS[t.state], PRIORITY_LABELS[t.priority], t.start, t.due, hoursOut(t.estimateMin), t.progress || '', repeatText(t, true), t.outside ? '○' : '', t.groupOk ? '○' : '', t.tags.join(' '), t.note])];
 }
 /* ひな形：見出しと記入例 */
 /* 列の区分：埋めてほしい列と、アプリが入れる列（ひな形の見出しに付ける。括弧の中は取り込みで無視される） */

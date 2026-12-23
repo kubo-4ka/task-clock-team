@@ -84,7 +84,7 @@ function parseDue(s) {
 }
 /* 「外部設計 @A案件 #資料 ~3h ^12/18 %案件 >佐藤 =50ページ !next」→ タスクの項目 */
 function parseCapture(text) {
-  const out = { title: '', tags: [], state: 'inbox', assigneeId: me() }; let today = false;
+  const out = { title: '', tags: [], state: 'inbox', assigneeId: me() }; let today = false, rw, first = '';
   const words = [];
   for (const w of nfkc(text).split(/\s+/)) {
     const v = w.slice(1); let m;
@@ -94,6 +94,7 @@ function parseCapture(text) {
     else if (w[0] === '~' && parseEstimate(v)) out.estimateMin = parseEstimate(v);
     else if (w[0] === '^' && parseDue(v)) out.due = parseDue(v);
     else if (w[0] === '*' && REPEAT_WORDS[v.toLowerCase()]) out.repeat = REPEAT_WORDS[v.toLowerCase()];
+    else if (w[0] === '*' && (rw = repeatFromWord(v))) { out.repeat = rw.repeat; out.repeatDays = rw.repeatDays; first = rw.first; }
     else if (w[0] === '%' && cfg().kinds.find(k => cmpKey(k) === cmpKey(v))) out.kind = cfg().kinds.find(k => cmpKey(k) === cmpKey(v));
     else if (w[0] === '=' && (m = /^(\d+(?:\.\d+)?)(\D+)$/.exec(v))) out.quants = [{ id: uid('q'), unit: m[2], plan: +m[1], done: 0 }];
     else if (w[0] === '>' && v) {
@@ -107,7 +108,7 @@ function parseCapture(text) {
     else words.push(w);
   }
   out.title = words.join(' ');
-  if (out.repeat && !out.due) out.due = todayKey();
+  if (out.repeat && !out.due) out.due = out.repeatDays && first || todayKey();
   if (!out.kind && !out.projectId) out.kind = out.state === 'calendar' && cfg().kinds.includes('打ち合わせ') ? '打ち合わせ' : cfg().kinds.includes('その他') ? 'その他' : cfg().kinds[0];
   out.tags = uniqTags(out.tags);
   return { fields: out, today };
@@ -254,7 +255,7 @@ function taskCard(t, { stateSelect = false, showWho = false } = {}) {
   if (!stateSelect && !t.doneAt) chips.push(`<span class="chip">${t.held ? '中断中' : STATE_LABELS[t.state]}</span>`);
   t.tags.forEach(x => chips.push(`<span class="chip">#${esc(x)}</span>`));
   t.quants.filter(q => q.unit).forEach(q => { const d = qtyDone(t, q), p = num(q.plan); chips.push(`<span class="chip qty" title="実績の累計 / 予定">${d || !p ? `${esc(fmtQty(d))}${p ? '/' + esc(fmtQty(p)) : ''}` : esc(fmtQty(p))}${esc(q.unit)}</span>`); });
-  if (t.due) chips.push(`<span class="chip ${isOverdue(t) ? 'danger' : ''}">${t.state === 'calendar' ? '📅' : '期限'} ${esc(fmtDue(t.due))}${t.repeat ? ' ↻' + REPEAT_LABELS[t.repeat] : ''}</span>`);
+  if (t.due) chips.push(`<span class="chip ${isOverdue(t) ? 'danger' : ''}">${t.state === 'calendar' ? '📅' : '期限'} ${esc(fmtDue(t.due))}${t.repeat ? ` ↻${repeatText(t)}${onceUsual(t) ? `（いつもは ${onceUsual(t)}）` : ''}` : ''}</span>`);
   alerts.filter(a => a.label !== '期限超過').slice(0, 2).forEach(a => chips.push(`<span class="chip ${a.sev === 'critical' ? 'danger' : 'warn'}" title="${esc(a.detail)}">${CATS[a.cat].icon} ${esc(a.label)}</span>`));
   const n = t.inputs.length + t.outputs.length; if (n) chips.push(`<span class="chip">📎${n}</span>`);
   if (t.progress && !t.doneAt) chips.push(`<span class="chip">${num(t.progress)}%</span>`);

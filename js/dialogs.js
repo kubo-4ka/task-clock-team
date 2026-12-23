@@ -82,7 +82,7 @@ function openTaskDialogIn(id, defaults) {
   f.groupOk.checked = !!t.groupOk; f.okGroup.innerHTML = options(allGroups().filter(g => activeOn(g) || g.id === t.groupId).map(g => [g.id, g.name]), t.groupId); f.okGroup.value = t.groupId || (whoOf(t).startsWith('g:') ? whoOf(t).slice(2) : myGroups()[0] || '');
   f.interrupt.checked = !id && !!defaults.interrupt; f.today.checked = isToday(t); f.outside.checked = !!t.outside;
   f.issueKind.innerHTML = '<option value="">なし</option>' + options(ISSUE_KINDS.map(k => [k, k]), t.issue?.kind || ''); f.issueText.value = t.issue?.text || '';
-  f.start.value = t.start; f.priority.value = t.priority; f.repeat.value = t.repeat; f.tags.value = t.tags.join(' '); f.review.value = t.review; f.note.value = t.note;
+  f.start.value = t.start; f.priority.value = t.priority; openRepeat(t, !!id); f.tags.value = t.tags.join(' '); f.review.value = t.review; f.note.value = t.note;
   setRows('quants', t.quants); setRows('inputs', t.inputs); setRows('outputs', t.outputs);
   openTaskSections(t, !id);
   $('#taskDlgTitle').textContent = id ? 'タスクを編集' : 'タスクを追加';
@@ -147,6 +147,82 @@ function updateTaskHints() {
   const w = f.who.value, l = w.startsWith('m:') ? (maskBp(w.slice(2)) ? null : memberLoad(w.slice(2))) : w ? groupLoad(w.slice(2)) : null;
   $('#whoHint').textContent = l ? `${w.startsWith('m:') ? memberName(w.slice(2)) : groupName(w.slice(2))} の今後${cfg().windowDays}勤務日の負荷 ${l.pct}%・空き ${fmtMin(Math.max(0, l.capWin - l.minWin))}${l.short ? `・すでに ${fmtDay(l.short.due)} までに ${fmtMin(l.short.min)} 不足` : ''}` : '';
 }
+/* ---------- タスクの画面：繰り返しの曜日と時刻 ----------
+ * repState.days は 曜日→時刻。'' は「開始時刻と同じ」で、開始時刻を直すと一緒に変わる */
+let repState = { days: new Map(), usual: '', from: '', skipSet: false };
+const repF = () => $('#taskForm').elements;
+const repOnce = () => !$('#repOnceRow').hidden && repF().repOnce.checked;
+const repBase = () => repOnce() ? repState.usual : repF().dueTime.value;
+const repWd = () => { const v = repF().dueDate.value; return v ? new Date(parseDateKey(v)).getDay() : -1; };
+/* 開始時刻に連れて変わらないよう、いまの時刻で固定する */
+function repPin(except = -1) { const b = repBase(); if (b) for (const [w, v] of repState.days) if (!v && w !== except) repState.days.set(w, b); }
+function openRepeat(t, isEdit) {
+  const f = repF(), { days, skip } = repeatDaysOf(t), once = isEdit ? onceUsual(t) : '', known = !days.size || days.has(repWd());
+  f.repeat.value = t.repeat; f.repSkip.checked = skip; f.repOnce.checked = !!once;
+  repState = { days, usual: known ? once || f.dueTime.value : '', from: isEdit ? t.repeat : '', skipSet: days.size > 0 };
+  if (repState.usual) for (const [w, v] of days) if (v === repState.usual) days.set(w, '');
+  renderRepeat();
+}
+function renderRepeat() {
+  const f = repF(), weekly = f.repeat.value === 'weekly', wd = repWd(), days = repState.days;
+  if (weekly && !days.size) {
+    if (repState.from === 'weekday') { const off = cfg().offWeekdays || []; WEEK_ORDER.filter(w => !off.includes(w)).forEach(w => days.set(w, '')); f.repSkip.checked = repState.skipSet = true; } // 勤務日ごと → 曜日を選ぶ
+    if (!days.size && wd >= 0) days.set(wd, '');
+  }
+  $('#repeatMore').hidden = !f.repeat.value; $('#repeatBox').hidden = !weekly;
+  $('#repOnceRow').hidden = !(repState.from && f.repeat.value && repState.usual && f.dueTime.value && f.dueTime.value !== repState.usual && (!weekly || days.has(wd)));
+  $('#repUsual').textContent = repState.usual;
+  const base = repBase(), times = !!base && days.size > 1, box = $('#repDays'), key = [...days.keys()].sort().join() + times;
+  if (box.dataset.key !== key) { // 時刻を打っている間は作り直さない（入力が途切れる）
+    box.dataset.key = key;
+    box.innerHTML = WEEK_ORDER.map(w => `<div class="rep-day ${days.has(w) ? 'on' : ''}"><label class="check"><input type="checkbox" data-rep-day="${w}" ${days.has(w) ? 'checked' : ''}> ${WEEKDAYS[w]}</label>${times && days.has(w) ? `<input type="time" data-rep-time="${w}" aria-label="${WEEKDAYS[w]}曜の開始時刻">` : ''}</div>`).join('');
+  }
+  $$('[data-rep-time]', box).forEach(i => { const w = +i.dataset.repTime, v = days.get(w) || base; if (i !== document.activeElement) i.value = v; i.classList.toggle('diff', v !== base); });
+  const due = f.dueDate.value + (f.dueTime.value ? 'T' + f.dueTime.value : '');
+  $('#repeatHint').textContent = !f.repeat.value ? '' : !f.dueDate.value ? '繰り返しには期限（開始日）が必要です。'
+    : `${weekly && !days.has(wd) ? `この回（${fmtDue(due)}）は選んだ曜日ではないので、今回だけの日程になります。` : ''}次回は ${fmtDue(nextOccurrence({ due, ...repeatFields(due) }))}。完了すると自動で作ります。${f.state.value === 'calendar' ? 'Calendar は、完了しなくても日付が過ぎれば次回へ送ります。' : ''}`;
+}
+/* 日付を変えた：曜日が1つなら曜日も付いていく。時刻の違う曜日へ移したら、開始時刻をその曜日のものにする */
+function repDateChanged() {
+  const f = repF(), wd = repWd(), days = repState.days; if (f.repeat.value !== 'weekly' || wd < 0 || !days.size) return;
+  if (!days.has(wd)) { if (days.size === 1) { const v = [...days.values()][0]; days.clear(); days.set(wd, v); } else repPin(); return; }
+  const v = days.get(wd); if (!v || repOnce()) return;
+  repPin(wd); days.set(wd, ''); f.dueTime.value = repState.usual = v;
+}
+function repDayToggled(w, on) {
+  const f = repF(), days = repState.days;
+  if (on) { days.set(w, ''); if (days.size === 2 && !repState.skipSet) f.repSkip.checked = true; return; }
+  if (days.size === 1) { $(`[data-rep-day="${w}"]`).checked = true; toast('曜日は1つ以上選んでください'); return; }
+  const once = repOnce(); days.delete(w); if (w !== repWd()) return;
+  if (once) { f.dueTime.value = repState.usual; f.repOnce.checked = false; }
+  let d = parseDateKey(f.dueDate.value); do d = addDays(d, 1); while (!days.has(new Date(d).getDay())); // 外した曜日の回だったので、次に選んである曜日へ動かす
+  f.dueDate.value = dateKey(d); repDateChanged();
+}
+function repTimeChanged(w, v) {
+  if (!v) return;
+  if (w === repWd() && !repOnce()) { repPin(w); repState.days.set(w, ''); repF().dueTime.value = repState.usual = v; } // この回の曜日を直したら、開始日時も合わせる
+  else repState.days.set(w, v === repBase() ? '' : v);
+}
+function repeatFields(due) {
+  const f = repF(), repeat = due ? f.repeat.value : '', out = { repeat, repeatDays: '', usualTime: '' }; if (!repeat) return out;
+  const b = repBase(), timed = !!f.dueTime.value, days = repState.days, skip = f.repSkip.checked;
+  if (repeat === 'weekly' && days.size && (days.size > 1 || skip || !days.has(new Date(parseDateKey(due.slice(0, 10))).getDay())))
+    out.repeatDays = formatRepeatDays({ days: new Map([...days].map(([w, v]) => [w, timed ? v || b : ''])), skip });
+  else if (repOnce()) out.usualTime = repState.usual;
+  return out;
+}
+function bindRepeat() {
+  $('#taskForm').addEventListener('change', e => {
+    const el = e.target, f = repF();
+    if (el.dataset.repDay) repDayToggled(+el.dataset.repDay, el.checked);
+    else if (el.dataset.repTime) repTimeChanged(+el.dataset.repTime, el.value);
+    else if (el === f.repSkip) repState.skipSet = true;
+    else if (el === f.dueDate) repDateChanged();
+    else if (![f.repeat, f.dueTime, f.repOnce, f.state].includes(el)) return;
+    within(dlg.sp, renderRepeat);
+  });
+}
+
 function taskFormFields() {
   const f = $('#taskForm').elements, t = dlg.taskId ? getTask(dlg.taskId) : null;
   const date = f.dueDate.value || (f.repeat.value ? todayKey() : ''); // 繰り返しだけ選んで日付が空なら今日から
@@ -156,7 +232,7 @@ function taskFormFields() {
   return {
     title: f.title.value.trim(), kind: f.kind.value, projectId: f.project.value.trim() ? findOrCreateProject(f.project.value) : '', category: f.category.value.trim(), ...whoOk(f, t),
     due, state: f.state.value, estimateMin: parseEstimate(f.estimate.value), estDays: Math.max(0, num(f.estDays.value)), progress: Math.min(100, Math.max(0, num(f.progress.value))),
-    quants: getRows('quants'), inputs: getRows('inputs'), outputs: getRows('outputs'), issue, start: f.start.value, priority: f.priority.value, repeat: due ? f.repeat.value : '', tags: parseTagText(f.tags.value), review: f.review.value, note: f.note.value, outside: f.outside.checked
+    quants: getRows('quants'), inputs: getRows('inputs'), outputs: getRows('outputs'), issue, start: f.start.value, priority: f.priority.value, ...repeatFields(due), tags: parseTagText(f.tags.value), review: f.review.value, note: f.note.value, outside: f.outside.checked
   };
 }
 async function submitTask() {
@@ -440,6 +516,7 @@ function bindDialogs() {
     if (e.target === f.done) { $('#doneDateField').hidden = !f.done.checked; if (f.done.checked && !f.doneDate.value) f.doneDate.value = todayKey(); }
     updateTaskHints(); updateTaskSums(); placeCalFields();
   });
+  bindRepeat();
 
   $('#taskCopyBtn').onclick = e => ACTIONS['copy-task'](e.target, dlg.taskId);
   $('#taskSplitBtn').onclick = e => ACTIONS['split-task'](e.target, dlg.taskId);
@@ -518,5 +595,5 @@ function placeCalFields() {
   $('#dueLbl').textContent = cal ? '開始日時' : '期限';
   $('#repeatLbl').textContent = cal ? '繰り返し' : '繰り返し（期限から）';
   const to = cal ? $('#taskTopGrid') : $('#taskMoreGrid');
-  if (rf.parentElement !== to) { if (cal) to.appendChild(rf); else to.insertBefore(rf, to.children[2] || null); }
+  if (rf.parentElement !== to) { if (cal) to.appendChild(rf); else to.insertBefore(rf, to.children[2] || null); rf.after($('#repeatMore')); }
 }

@@ -193,3 +193,22 @@ test('チームに関わる割合で、チームに使える時間が減る', ()
   add(d, { title: 'a', due: '2026-12-18', estimateMin: 600 }); d.run('commit()');
   assert.equal(load(d).capWin, 240 * 5);
 });
+/* ---------- 繰り返しの曜日 ---------- */
+test('繰り返しの曜日：曜日ごとの時刻・休日・今回だけの時刻', () => {
+  const d = solo(), nx = t => d.run(`nextOccurrence(${JSON.stringify(t)})`), R = '1@09:00,2@09:00,3@10:00,4@09:00,5@09:00,skip'; // 12/14 は月曜
+  assert.equal(nx({ due: '2026-12-15T09:00', repeat: 'weekly', repeatDays: R }), '2026-12-16T10:00');
+  assert.equal(nx({ due: '2026-12-16T13:30', repeat: 'weekly', repeatDays: R }), '2026-12-17T09:00'); // 今回だけ違っても次回はいつもの時刻
+  assert.equal(nx({ due: '2026-12-31T09:00', repeat: 'weekly', repeatDays: R }), '2027-01-04T09:00'); // 元日（金）は飛ばす
+  assert.equal(nx({ due: '2026-12-31T09:00', repeat: 'weekly', repeatDays: '4@09:00,5@09:00' }), '2027-01-01T09:00');
+  assert.equal(nx({ due: '2026-12-14', repeat: 'weekly', repeatDays: '1,6,skip' }), '2026-12-19'); // わざわざ選んだ土曜は飛ばさない
+  assert.equal(nx({ due: '2026-12-14T09:00', repeat: 'weekly', repeatDays: '' }), '2026-12-21T09:00');
+  assert.equal(nx({ due: '2026-12-14T11:00', repeat: 'weekday', usualTime: '09:00' }), '2026-12-15T09:00');
+  assert.equal(d.run(`onceUsual({due:'2026-12-16T13:30',repeat:'weekly',repeatDays:'${R}'})`), '10:00');
+  assert.equal(d.run(`repeatText({repeat:'weekly',repeatDays:'1,3,0'})`), '毎週 月・水・日');
+});
+test('今回だけ時刻を変えた予定：過ぎて送られても、完了しても、次回はいつもの時刻', () => {
+  const d = solo(), base = { title: '朝会', state: 'calendar', repeat: 'weekday', usualTime: '09:00' };
+  const a = add(d, { ...base, due: '2026-12-11T11:00' }), b = add(d, { ...base, title: '夕会', due: '2026-12-14T17:00' });
+  d.run('rollRecurring()'); assert.deepEqual(d.j(`(t=>[t.due,t.usualTime])(getTask('${a}'))`), ['2026-12-14T09:00', '']);
+  d.run(`updateTask('${b}',{doneAt:now()})`); assert.deepEqual(d.j(`openTasks().filter(t=>t.title==='夕会').map(t=>[t.due,t.usualTime])`), [['2026-12-15T09:00', '']]);
+});

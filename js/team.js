@@ -204,7 +204,7 @@ function fmtValue(field, v) {
   if (field === 'projectId') return projectTitle(v) || '（削除された案件）';
   if (['due', 'start', 'review'].includes(field)) return fmtDue(String(v));
   if (['estimateMin', 'budgetMin', 'capMin', 'baseMinutes'].includes(field)) return fmtMin(v);
-  if (field === 'role') return ROLE_LABELS[v] || v; if (field === 'priority') return PRIORITY_LABELS[v] || v; if (field === 'repeat') return REPEAT_LABELS[v] || v;
+  if (field === 'role') return ROLE_LABELS[v] || v; if (field === 'priority') return PRIORITY_LABELS[v] || v; if (field === 'repeat') return REPEAT_LABELS[v] || v; if (field === 'repeatDays') return repeatText({ repeat: 'weekly', repeatDays: v }, true);
   if (field === 'issue') return `${v.kind || ''}：${v.text || ''}`;
   if (field === 'groups') return v.map(groupName).join('、') || '（なし）';
   if (field === 'offWeekdays') return v.map(i => WEEKDAYS[i]).join('・');
