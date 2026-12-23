@@ -1,5 +1,5 @@
 /* アプリ本体をキャッシュしてオフラインでも起動できるようにする（データはIndexedDB） */
-const CACHE = 'task-clock-team-v1.4.1';
+const CACHE = 'task-clock-team-v1.4.2';
 const CORE = [
   './', './index.html', './css/style.css', './css/team.css',
   './js/util.js', './js/crdt.js', './js/store.js', './js/analysis.js', './js/sync.js', './js/ui.js', './js/teams.js', './js/dialogs.js', './js/team.js', './js/report.js', './js/settings.js', './js/csvio.js', './js/notify.js', './js/demo-teams.js', './js/demo.js', './js/app.js',
