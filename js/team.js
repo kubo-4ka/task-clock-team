@@ -157,18 +157,54 @@ function renderLoad() {
   };
   setHtml($('#teamBody'), `<section class="panel"><div class="panel-head"><h2>今後10勤務日の負荷</h2><span class="muted small">残り時間を「着手予定～期限」に均等に割り付けた見込み。マスに触れると内訳が出ます</span></div>
     <div class="x-scroll"><table class="grid heat-table"><thead><tr><th>名前</th>${days.map(k => `<th class="num">${fmtDay(k)}</th>`).join('')}<th>今後${c.windowDays}勤務日</th><th class="num">期限なし</th><th class="num">想定なし</th></tr></thead>
-    <tbody>${units.filter(u => u.load).map(u => `<tr><td><button class="link" data-act="unit-tasks" data-id="${esc(u.id)}">${esc(u.name)}</button></td>${days.map(k => cell(u, k)).join('')}<td>${gauge(u.load)}</td><td class="num nowrap">${u.load.unscheduled ? fmtMin(u.load.unscheduled) : '—'}</td><td class="num ${u.load.noEst ? 'warn-text' : ''}">${u.load.noEst || '—'}</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted small">過負荷 ${c.overPct}% 超・タスク不足 ${c.underPct}% 未満で知らせます（設定 › チームの設定、メンバーごとにも変更可）。想定時間のないタスクは負荷に入りません。</p></section>
+    <tbody>${units.filter(u => u.load).map(u => `<tr><td><button class="link" data-act="unit-tasks" data-id="${esc(u.id)}">${esc(u.name)}</button></td>${days.map(k => cell(u, k)).join('')}<td>${gauge(u.load)}</td><td class="num nowrap">${u.load.unscheduled ? fmtMin(u.load.unscheduled) : '—'}</td><td class="num ${u.load.noEst ? 'warn-text' : ''}">${u.load.noEst ? `<button class="link" data-act="noest" data-id="${esc(u.id)}" title="想定時間のないタスクの一覧を開く">${u.load.noEst}</button>` : '—'}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted small">過負荷 ${c.overPct}% 超・タスク不足 ${c.underPct}% 未満で知らせます（設定 › チームの設定、メンバーごとにも変更可）。想定時間のないタスクは負荷に入りません（「想定なし」の数を押すと一覧が開きます。予定は数えません）。</p></section>
     <section class="panel mt"><div class="panel-head"><h2>時間外が避けられない見込み</h2></div>${units.filter(u => u.load?.short).map(u => `<div class="notice-row"><span><b>${esc(u.name)}</b>：${fmtDay(u.load.short.due)} までに終える仕事が ${fmtMin(u.load.short.need)}、それまでの空きは ${fmtMin(u.load.short.avail)}。<b class="danger-text">${fmtMin(u.load.short.min)} 不足</b></span><button class="btn ghost small" data-act="unit-tasks" data-id="${esc(u.id)}">タスクを見直す</button></div>`).join('') || '<div class="empty">ありません 👍</div>'}</section>`);
 }
 
 /* ================= 問題一覧 ================= */
+/* 想定時間なしの一覧：担当ごとに並べ、その場で時間を入れられる */
+let noEstHold = 0; // 保存した直後は描き直さない（次に押した所や、移った先の欄が消えないように）
+const noEstBusy = () => !!$('#noEstList') && (now() < noEstHold || !!document.activeElement?.matches?.('#noEstList [data-noest]'));
+function noEstRow(t) {
+  const act = taskActualSec(t.id), q = t.quants.find(x => x.unit && num(x.plan)), s = q ? suggestEstimate(t.projectId, t.category, q.unit, num(q.plan)) : null;
+  const sub = [projectTitle(t.projectId) || t.kind, t.category, STATE_LABELS[t.state], t.due ? `期限 ${fmtDue(t.due)}` : '期限なし', q && `${fmtQty(num(q.plan))}${q.unit}`, act ? `実績 ${fmtDur(act)}` : ''].filter(Boolean).map(esc).join('・');
+  return `<div class="noest-row"><div><button class="link" data-act="edit-task" data-id="${esc(t.id)}">${esc(t.title)}</button><div class="small muted">${sub}</div></div>
+    <span class="row-gap">${canEditTask(t) ? `${s?.min ? `<button class="mini-btn" data-noest-fill="${s.min}" title="過去の実績（${esc(s.label)}・${s.n}件）からの目安">目安 ${fmtMin(s.min)}</button>` : ''}<input data-noest="${esc(t.id)}" class="w-s" placeholder="30m / 1.5h" autocomplete="off" aria-label="${esc(t.title)} の想定時間"><span class="noest-ok" role="status"></span>` : ''}</span></div>`;
+}
+function noEstHtml() {
+  const by = new Map();
+  for (const t of noEstTasks().sort(taskSort)) { const g = t.assigneeId && maskBp(t.assigneeId) ? bpGroupsOf(t.assigneeId)[0] : t.assigneeId || t.groupId || ''; if (!by.has(g)) by.set(g, { name: assigneeLabel(t), list: [] }); by.get(g).list.push(t); }
+  const order = [...members().map(m => m.id), ...groups().map(g => g.id)], pos = id => { const i = order.indexOf(id); return i < 0 ? 999 : i; };
+  return `<div id="noEstList"><p class="muted small">想定時間（または想定日数）が入っていない未完了のタスクです。負荷の計算に入っていません。時間を入れて Enter で次へ進みます。予定（Calendar）・中断や保留（Later）・チーム外のタスクは除いています。</p>
+    ${[...by].sort((a, b) => pos(a[0]) - pos(b[0])).map(([id, g]) => `<section class="panel mt" data-noest-who="${esc(id)}"><div class="panel-head"><h2>${esc(g.name)}（${g.list.length}）</h2></div>${g.list.map(noEstRow).join('')}</section>`).join('') || '<div class="empty mt">想定時間のないタスクはありません 👍</div>'}</div>`;
+}
+/* 入れた後も行は残して印を出す（次の欄へ移る間に並びが動かないように）。次に描き直した時に消える */
+function saveNoEst(el) {
+  const v = el.value.trim(), ok = $('.noest-ok', el.parentElement); if (!v || v === el.dataset.saved) return true;
+  const min = parseEstimate(v); if (!min) { toast('想定時間は 30m / 1.5h / 15h のように入力してください'); return false; }
+  el.dataset.saved = v; noEstHold = now() + 500; setTimeout(() => { if (ui.view === 'team' && ui.teamTab === 'issues') renderTeam(); }, 600);
+  updateTask(el.dataset.noest, { estimateMin: min }); commit(); ok.textContent = `✓ ${fmtMin(min)}`; return true;
+}
+function bindNoEst() {
+  const root = $('#teamBody');
+  root.addEventListener('change', e => { if (e.target.matches('[data-noest]')) saveNoEst(e.target); });
+  root.addEventListener('keydown', e => {
+    if (!(e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey)) || e.isComposing || !e.target.matches('[data-noest]')) return;
+    const all = $$('#noEstList [data-noest]'), next = all[all.indexOf(e.target) + 1]; if (e.key === 'Tab' && !next) return;
+    e.preventDefault(); if (!saveNoEst(e.target)) return;
+    if (next) next.focus(); else { e.target.blur(); noEstHold = 0; renderTeam(); }
+  });
+  root.addEventListener('click', e => { const b = e.target.closest('[data-noest-fill]'); if (!b) return; const i = $('[data-noest]', b.parentElement); i.value = estText(+b.dataset.noestFill); i.focus(); saveNoEst(i); });
+}
+ACTIONS.noest = (el, id) => { ui.teamTab = 'issues'; ui.issueCat = 'noest'; setView('team'); $(`[data-noest-who="${CSS.escape(id || '')}"]`)?.scrollIntoView({ block: 'center' }); };
 function renderIssues() {
-  const all = teamAlerts().filter(a => !a.outside && (ui.showSnoozed ? true : !isSnoozed(a))), list = ui.issueCat ? all.filter(a => a.cat === ui.issueCat) : all;
+  if (ui.issueCat === 'noest' && noEstBusy()) return; // 入力している間は描き直さない（打ちかけの文字が消える）
+  const all = teamAlerts().filter(a => !a.outside && (ui.showSnoozed ? true : !isSnoozed(a))), noest = ui.issueCat === 'noest', list = ui.issueCat ? all.filter(a => a.cat === ui.issueCat) : all;
   const hid = teamAlerts().filter(a => !a.outside && isSnoozed(a)).length;
   const sec = (sev, label) => { const l = list.filter(a => a.sev === sev); return l.length ? `<section class="panel mt"><div class="panel-head"><h2>${label}（${l.length}）</h2></div>${l.map(a => alertRow(a, { who: true })).join('')}</section>` : ''; };
-  setHtml($('#teamBody'), `<div class="row-gap"><div class="seg" id="issueCats">${[['', 'すべて'], ...Object.entries(CATS).map(([k, v]) => [k, `${v.icon} ${v.label}`])].map(([k, l]) => `<button data-act="issue-cat" data-id="${k}" class="${ui.issueCat === k ? 'active' : ''}">${l}<span>${(k ? all.filter(a => a.cat === k) : all).length || ''}</span></button>`).join('')}</div>${hid ? `<button class="btn ghost small" data-act="show-snoozed">${ui.showSnoozed ? '隠した分を戻す' : `隠している ${hid}件 も表示`}</button>` : ''}</div>
-    ${sec('critical', '🔴 緊急')}${sec('warning', '🟡 注意')}${sec('info', 'ℹ 参考')}${list.length ? '' : '<div class="empty mt">該当する問題はありません 👍</div>'}`);
+  setHtml($('#teamBody'), `<div class="row-gap"><div class="seg" id="issueCats">${[['', 'すべて'], ...Object.entries(CATS).map(([k, v]) => [k, `${v.icon} ${v.label}`])].map(([k, l]) => `<button data-act="issue-cat" data-id="${k}" class="${ui.issueCat === k ? 'active' : ''}">${l}<span>${(k ? all.filter(a => a.cat === k) : all).length || ''}</span></button>`).join('')}<button data-act="issue-cat" data-id="noest" class="${noest ? 'active' : ''}">⏱ 想定時間なし<span>${noEstTasks().length || ''}</span></button></div>${hid && !noest ? `<button class="btn ghost small" data-act="show-snoozed">${ui.showSnoozed ? '隠した分を戻す' : `隠している ${hid}件 も表示`}</button>` : ''}</div>
+    ${noest ? noEstHtml() : `${sec('critical', '🔴 緊急')}${sec('warning', '🟡 注意')}${sec('info', 'ℹ 参考')}${list.length ? '' : '<div class="empty mt">該当する問題はありません 👍</div>'}`}`);
 }
 ACTIONS['restore-ent'] = el => { restoreEnt(el.dataset.type, el.dataset.id); commit(); toast('元に戻しました'); };
 ACTIONS['toggle-past'] = () => { ui.showPast = !ui.showPast; renderTeam(); };

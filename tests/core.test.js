@@ -212,3 +212,8 @@ test('今回だけ時刻を変えた予定：過ぎて送られても、完了�
   d.run('rollRecurring()'); assert.deepEqual(d.j(`(t=>[t.due,t.usualTime])(getTask('${a}'))`), ['2026-12-14T09:00', '']);
   d.run(`updateTask('${b}',{doneAt:now()})`); assert.deepEqual(d.j(`openTasks().filter(t=>t.title==='夕会').map(t=>[t.due,t.usualTime])`), [['2026-12-15T09:00', '']]);
 });
+test('想定時間なし：予定・Later・チーム外・想定日数のあるものは数えず、件数と一覧が一致する', () => {
+  const d = solo(); add(d, { title: 'a' }); add(d, { title: 'b', state: 'inbox' }); add(d, { title: 'c', estimateMin: 60 }); add(d, { title: 'd', estDays: 2 });
+  add(d, { title: '定例', state: 'calendar', due: '2026-12-15T10:00' }); add(d, { title: 'e', state: 'later' }); add(d, { title: 'f', outside: true }); d.run('commit()');
+  assert.deepEqual(d.j('noEstTasks().map(t=>t.title).sort()'), ['a', 'b']); assert.equal(d.run("memberLoad('m').noEst"), 2);
+});

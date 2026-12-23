@@ -286,7 +286,7 @@ function alertRow(a, { who = false } = {}) {
   const t = a.taskId ? getTask(a.taskId) : null;
   const sub = [ui.own && isMulti() && a.sp !== undefined && teamName(a.sp), a.label, t && projectTitle(t.projectId), who && t && assigneeLabel(t)].filter(Boolean).join(' ・ ');
   const open = a.timer ? '<button class="btn ghost small" data-act="stop">停止</button>' : a.taskId ? `<button class="btn ghost small" data-act="edit-task" data-id="${esc(a.taskId)}">開く</button>`
-    : a.projectId ? `<button class="btn ghost small" data-act="edit-project" data-id="${esc(a.projectId)}">開く</button>` : a.unit ? `<button class="btn ghost small" data-act="unit-tasks" data-id="${esc(a.memberId || a.groupId)}">タスク</button>` : '';
+    : a.projectId ? `<button class="btn ghost small" data-act="edit-project" data-id="${esc(a.projectId)}">開く</button>` : a.unit && a.cat === 'plan' ? `<button class="btn ghost small" data-act="noest" data-id="${esc(a.memberId)}">一覧</button>` : a.unit ? `<button class="btn ghost small" data-act="unit-tasks" data-id="${esc(a.memberId || a.groupId)}">タスク</button>` : '';
   return `<div class="alert-row ${a.sev}"><span class="alert-mark" title="${CATS[a.cat].label}">${CATS[a.cat].icon}</span>
     <div><div class="small muted">${esc(sub)}</div><div class="alert-title">${esc(a.title)}</div><div class="small muted">${esc(a.detail)}</div></div>
     <span class="row-gap nowrap">${open}<button class="mini-btn" data-act="snooze" data-id="${esc(a.id)}" title="明日まで隠す（この端末だけ）">${isSnoozed(a) ? '戻す' : '明日まで隠す'}</button></span></div>`;

@@ -1,7 +1,7 @@
 'use strict';
 /* データ層：チームの共有データ（IndexedDB）と、この端末だけの設定（localStorage） */
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.5.0';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const NS = DEMO ? 'taskClockTeamDemo' : 'taskClockTeam';
 const LS_SETTINGS = NS + '.settings', LS_TIMER = NS + '.timer';

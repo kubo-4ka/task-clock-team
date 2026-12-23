@@ -46,11 +46,11 @@ function computeLoad(ts, capOn, usedToday, { horizon = 15, windowDays = cfg().wi
     const cap = k === today ? Math.max(0, capOn(k) - usedToday) : capOn(k);
     if (capOn(k) > 0) days.push({ key: k, cap, fullCap: capOn(k), min: 0, tasks: [] });
   }
-  let unscheduled = 0, noEst = 0, noDue = 0;
+  let unscheduled = 0, noEst = 0, noEstAny = 0, noDue = 0;
   const dated = [];
   for (const t of active) {
     const est = estMinOf(t);
-    if (!est) noEst++;
+    if (!est) { noEstAny++; if (t.state !== 'calendar') noEst++; } // 件数は直してほしいものだけ（予定は除く）。「手が空いている」の判定では予定も見る
     if (!t.due) noDue++;
     const rem = remainMin(t); if (!rem) continue;
     let end = dueKey(t);
@@ -75,14 +75,16 @@ function computeLoad(ts, capOn, usedToday, { horizon = 15, windowDays = cfg().wi
   }
   const win = days.slice(0, windowDays);
   const capWin = win.reduce((a, d) => a + d.cap, 0), minWin = win.reduce((a, d) => a + d.min, 0);
-  return { days, win, capWin, minWin: Math.round(minWin), unscheduled: Math.round(unscheduled), noEst, noDue, open: active.length, short,
+  return { days, win, capWin, minWin: Math.round(minWin), unscheduled: Math.round(unscheduled), noEst, noEstAny, noDue, open: active.length, short,
     pct: capWin ? Math.round(minWin / capWin * 100) : 0, fillPct: capWin ? Math.round((minWin + unscheduled) / capWin * 100) : 0 };
 }
 function judgeLoad(l, over, under) {
   if (l.short || (l.capWin && l.pct > over)) return 'over';
-  if (l.capWin && l.fillPct < under && !l.noEst) return 'under';
+  if (l.capWin && l.fillPct < under && !l.noEstAny) return 'under';
   return 'ok';
 }
+/* 想定時間のない未完了のタスク（予定・中断や保留・チーム外は除く） */
+const noEstTasks = () => openTasks().filter(t => !t.outside && !['calendar', 'later'].includes(t.state) && !estMinOf(t));
 function actualTodayMin(memberId) {
   const t0 = bizDayStartOfKey(todayKey());
   return recordsInRange(t0, t0 + DAY_MS - 1, { member: memberId, team: true }).reduce((a, r) => a + r.durationSec, 0) / 60;
@@ -209,7 +211,7 @@ function teamAlerts() {
       else if (l.status === 'over') add('load', 'warning', '過負荷', `今後${c.windowDays}勤務日の負荷 ${l.pct}%（閾値 ${l.overPct}%）`);
       else if (l.status === 'under') add('load', 'info', '手が空いている', `今後${c.windowDays}勤務日の負荷 ${l.fillPct}%（閾値 ${l.underPct}%）`);
       if (u.type !== 'member') continue;
-      if (l.noEst >= 1 && l.open) add('plan', 'info', `想定時間なし ${l.noEst}件`, '負荷の計算に入っていません');
+      if (l.noEst >= 1) add('plan', 'info', `想定時間なし ${l.noEst}件`, '負荷の計算に入っていません');
       const ot = monthOvertime(u.id), lim = c.monthOverLimitHours * 3600;
       if (lim && ot.over >= lim) add('load', 'critical', '月の時間外が上限超過', `今月 ${fmtDur(ot.over)}（上限目安 ${c.monthOverLimitHours}時間）`);
       else if (lim && ot.elapsed >= 5 && ot.forecast >= lim) add('load', 'warning', '月の時間外が上限に届く見込み', `現在 ${fmtDur(ot.over)} → 月末 ${fmtDur(ot.forecast)}`);

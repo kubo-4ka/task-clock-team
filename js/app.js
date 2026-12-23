@@ -88,6 +88,7 @@ function bindEvents() {
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[role="button"][data-act]')) e.target.click(); });
   document.addEventListener('change', e => { const el = e.target.closest('[data-state-of]'); if (el && !canWriteTo(spOf(getTask(el.dataset.stateOf)))) { toast(RO_MSG); renderTasks(); } else if (el) { updateTask(el.dataset.stateOf, { state: el.value }); commit(); toast(`${STATE_LABELS[el.value]} へ移動しました`); } });
   $('#stateFilter').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ui.taskState = b.dataset.state; renderTasks(); pushNav(); } });
+  bindNoEst();
   $('#teamTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ui.teamTab = b.dataset.team; renderTeam(); pushNav(); } });
   $('#navBack').onclick = () => history.back();
   $('#brandHome').onclick = () => setView('home'); $('#brandHome').onkeydown = e => { if (e.key === 'Enter') setView('home'); };
