@@ -16,7 +16,7 @@ function renderAll() {
 const shownViews = () => $$('#tabs button[data-view]').filter(b => !(document.body.classList.contains('simple') && b.hasAttribute('data-full'))).map(b => b.dataset.view);
 function setView(v) {
   ui.view = v;
-  $$('dialog[open]').forEach(d => d.close());
+  $$('dialog[open]:not(#busyDialog)').forEach(d => d.close());
   $$('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach(s => s.classList.toggle('active', s.id === 'view-' + v));
   renderAll(); $('#main').scrollTo({ top: 0 }); pushNav();
@@ -54,13 +54,14 @@ async function endOfDay() {
   if (r === 'alt') { setView(gaps.length ? 'home' : 'records'); return; }
   if (store.timer.running) { await doStop(); if (store.timer.running) await doStop(); if (store.timer.running) return; }
   store.settings.closedDay = todayKey(); saveSettings(); markLive();
-  await Promise.all(activeSyncs().map(y => y.S.busy)); await syncAll({ request: true });
+  await withBusy('終業の処理をしています…', async () => { await Promise.all(activeSyncs().map(y => y.S.busy)); await syncAll({ request: true }); });
   const ss = activeSyncs().filter(y => meIn(y.sid)).map(y => y.S);
   toast(ss.every(S => S.status === 'ok') ? 'お疲れさまでした。同期も済みました' : ss.some(S => S.dir) ? 'お疲れさまでした。共有フォルダにつながらないため、次回の起動時に同期します' : 'お疲れさまでした');
   renderAll();
 }
 function bindEvents() {
   bindDialogs(); bindSettings(); bindCsv();
+  $('#busyHide').onclick = () => $('#busyDialog').close(); $('#busyDialog').addEventListener('cancel', e => e.preventDefault());
   $('#tabs').addEventListener('click', e => { const b = e.target.closest('button[data-view]'); if (b) setView(b.dataset.view); });
   $('#quickStartBtn').onclick = quickStart; $('#interruptBtn').onclick = interrupt; $('#stopBtn').onclick = () => doStop(); $('#doneStopBtn').onclick = () => doStop({ complete: true });
   $('#timerMenuBtn').onclick = e => { e.stopPropagation(); $('#timerMenu').hidden = !$('#timerMenu').hidden; };
@@ -128,10 +129,10 @@ function singleTab() {
 (async function init() {
   try {
     await singleTab();
-    await loadStore();
+    await withBusy('データを読み込んでいます…', loadStore, { delay: 400 });
     applyTheme();
     const picked = DEMO && !!sessionStorage.getItem(DEMO_PICKED); if (picked) sessionStorage.removeItem(DEMO_PICKED);
-    if (DEMO) { if (!store.ents.member.has('h_hagu')) { if (store.ents.member.size) await dropTeamData(''); /* 1.2.0 までの1チームのデータは作り直す */ buildDemo(); commit({ local: false }); applyTheme(); } if (!meKnown()) Object.assign(store.settings, demoTeams(DEMO_VIEWS[0][0])); demoLive(); if (picked) demoMyTimer(); }
+    if (DEMO) { if (!store.ents.member.has('h_hagu')) { await withBusy('お試しのデータを作っています…', async () => { if (store.ents.member.size) await dropTeamData(''); /* 1.2.0 までの1チームのデータは作り直す */ buildDemo(); }); commit({ local: false }); applyTheme(); } if (!meKnown()) Object.assign(store.settings, demoTeams(DEMO_VIEWS[0][0])); demoLive(); if (picked) demoMyTimer(); }
     $('#rUnit').value = store.settings.durUnit;
     store.listeners.push(renderAll);
     bindEvents(); setupPwa(); tickClock();

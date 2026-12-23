@@ -78,10 +78,10 @@ ACTIONS['team-leave'] = async el => {
   const sid = spFrom(el.dataset.sid), name = teamName(sid), y = syncOf(sid);
   if (!myTeams().some(t => t.sid !== sid)) { toast('メンバーとして入っているチームが1つも無くなるため、やめられません。すべてやめる時は「危険な操作」から消去してください', null, 9000); return; }
   if (store.timer.running && timerSid() === sid) { toast(`「${name}」の作業を計測中です。先に停止してください`); return; }
-  if (meIn(sid)) await y.run({ request: true });
+  if (meIn(sid)) await withBusy('最後の変更を書き出しています…', () => y.run({ request: true }));
   const unsaved = meIn(sid) && (!y.S.dir || y.S.status !== 'ok' || y.S.dirty.state || y.S.dirty.months.size);
   if (!confirm(`「${name}」との接続をやめます。\nこのPCにある「${name}」のデータを消します。共有フォルダの中身は残ります（つなぎ直せば戻ります）。${unsaved ? '\n\n⚠ まだ共有フォルダに書き出せていない変更があり、それは失われます。' : ''}\n\nよろしいですか？`)) return;
-  await removeTeam(sid); toast(`「${name}」との接続をやめました`); renderSyncChip(); renderAll();
+  await withBusy('接続をやめています…', () => removeTeam(sid)); toast(`「${name}」との接続をやめました`); renderSyncChip(); renderAll();
 };
 
 /* ---------- 足したチームで、自分はどの人か ---------- */
@@ -104,5 +104,5 @@ function showJoinTeam(sid, fresh = false) {
     join(id); within(sid, () => { createEnt('member', { name, role, no: nextMemberNo(), createdBy: id, from: todayKey() }, id); commit(); }); close(); toast(`「${teamName(sid)}」に登録しました`);
   };
   $('#jtView').onclick = close;
-  if (fresh) $('#jtCancel').onclick = async () => { await removeTeam(sid); close(); };
+  if (fresh) $('#jtCancel').onclick = async () => { await withBusy('つなぐのをやめています…', () => removeTeam(sid)); close(); };
 }

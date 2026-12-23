@@ -21,7 +21,7 @@ function createSync(opt) {
   const S = {
     dir: null, status: 'none', // none / ask / ok / error
     lastAt: 0, lastPullCount: 0, error: '', seen: new Map(), bad: new Map(),
-    dirty: { state: false, live: false, months: new Set() }, first: true, deepAt: 0, busy: null
+    dirty: { state: false, live: false, months: new Set() }, first: true, deepAt: 0, busy: null, step: '', read: 0
   };
   const changed = () => opt.onStatus?.(S);
   const monthOf = t => { const d = new Date(t); return `${d.getFullYear()}${pad(d.getMonth() + 1)}`; };
@@ -47,7 +47,7 @@ function createSync(opt) {
       try {
         const f = await h.getFile(), sig = f.lastModified + ':' + f.size;
         if (S.seen.get(path) === sig) continue;
-        n += apply(name, JSON.parse(await f.text()));
+        n += apply(name, JSON.parse(await f.text())); S.read++;
         S.seen.set(path, sig); S.bad.delete(path);
       } catch (e) { // 書き込み途中などは次回また読む。続くようなら知らせる
         S.bad.set(path, (S.bad.get(path) || 0) + 1);
@@ -101,12 +101,12 @@ function createSync(opt) {
     if (!await permission(request)) { S.status = 'ask'; changed(); return 0; }
     let n = 0;
     const deep = S.first || now() - S.deepAt > HOUR_MS;
-    let live = 0;
+    let live = 0; S.read = 0; S.step = 'read';
     for (const d of SUBDIRS) { const c = await pullDir(d, deep); if (d === 'live') live = c; else n += c; }
     if (deep) S.deepAt = now();
     const wasFirst = S.first; S.first = false;
     if (n) { within(sid, fixMemberNumbers) && (S.dirty.state = true); commit({ local: false }); opt.onPulled?.(n, wasFirst, sid); } else if (live) opt.onLive?.();
-    await push();
+    S.step = 'write'; await push();
     S.status = 'ok'; S.error = ''; S.lastAt = now(); S.lastPullCount = n;
     changed();
     return n;
@@ -114,7 +114,8 @@ function createSync(opt) {
   /* 同時に2回走らせない */
   function run(o) {
     if (S.busy) return S.busy;
-    S.busy = cycle(o).catch(e => { S.status = 'error'; S.error = e.name === 'NotFoundError' ? '共有フォルダが見つかりません（NASの接続を確認してください）' : e.message; changed(); return 0; }).finally(() => { S.busy = null; });
+    S.busy = cycle(o).catch(e => { S.status = 'error'; S.error = e.name === 'NotFoundError' ? '共有フォルダが見つかりません（NASの接続を確認してください）' : e.message; changed(); return 0; }).finally(() => { S.busy = null; S.step = ''; changed(); });
+    setTimeout(() => { if (S.busy) changed(); }, 300); // すぐ終わらない時だけ「同期中」を出す
     return S.busy;
   }
   /* フォルダをつなぐ。確かめ終わるまでは今のフォルダのまま動かす。別のチームのフォルダには、決してつなぎ替えない（データが混ざるため） */
@@ -150,6 +151,12 @@ const newSync = sid => createSync({ sid, onStatus: () => renderSyncChip?.(), onP
 const sync = newSync(''), syncs = new Map([['', sync]]); // sync は最初のチームの分
 function syncOf(sid) { if (!syncs.has(sid)) syncs.set(sid, newSync(sid)); return syncs.get(sid); }
 const activeSyncs = () => teamList().map(t => syncOf(t.sid));
+let whileBusy = (_text, fn) => fn(); // 画面がある時は ui.js が「処理中」の表示に差し替える
+/* 処理中の表示に添える、いまの段階 */
+function syncStep() {
+  const y = activeSyncs().find(x => x.S.busy && x.S.step); if (!y) return '';
+  return (isMulti() ? teamName(y.sid) + '：' : '') + (y.S.step === 'write' ? '書き出しています' : `読み込んでいます${y.S.read ? `（${y.S.read}ファイル）` : ''}`);
+}
 const dirKey = sid => sid ? 'dir:' + sid : 'dir';
 /* 全チームを順に同期する（許可を求める画面が重ならないように、1つずつ） */
 async function syncAll(o) { let n = 0; for (const y of activeSyncs()) n += await y.run(o) || 0; return n; }
@@ -186,7 +193,7 @@ async function chooseSharedDir(sid = '') {
   const dir = await pickDir(), y = syncOf(sid);
   // まだ誰として使うか決めていない時（はじめての画面）は、選び直したら前のフォルダの中身を捨てる
   if (!sid && !store.settings.me && store.settings.teamId) { await y.S.busy; y.S.dir = null; store.settings.teamId = ''; await dropTeamData(''); }
-  const ok = await y.connect(dir, { confirmNew: confirmNewDir });
+  const ok = await whileBusy(`「${dir.name}」につないでいます…`, () => y.connect(dir, { confirmNew: confirmNewDir }));
   if (ok) await kvSet(dirKey(sid), dir);
   return ok ? dir.name : '';
 }
@@ -195,7 +202,7 @@ async function addTeamDir(dir = null) {
   dir = dir || await pickDir();
   const sid = uid('s'); store.settings.teams.push({ sid, teamId: '', me: '', alias: '', dirName: dir.name, since: now() }); saveSettings();
   let ok = false;
-  try { ok = await syncOf(sid).connect(dir, { confirmNew: confirmNewDir }); if (ok) await kvSet(dirKey(sid), dir); }
+  try { ok = await whileBusy(`「${dir.name}」につないでいます…`, () => syncOf(sid).connect(dir, { confirmNew: confirmNewDir })); if (ok) await kvSet(dirKey(sid), dir); }
   finally { if (!ok) await removeTeam(sid); }
   return ok ? sid : '';
 }

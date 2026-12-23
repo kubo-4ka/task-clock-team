@@ -22,6 +22,7 @@ button.link:hover { color: var(--accent); text-decoration: underline; }
 
 .banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: color-mix(in srgb, var(--warn) 18%, var(--bg)); border: 1px solid var(--warn); border-radius: 10px; padding: 6px 12px; margin-bottom: 6px; }
 .banner span { flex: 1; min-width: 200px; }
+.banner.info { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); border-color: var(--accent); }
 .overlay { position: fixed; inset: 0; z-index: 200; background: var(--bg); display: grid; place-items: center; padding: 16px; overflow: auto; }
 .onboard { width: min(620px, 100%); padding: 24px 28px; }
 .onboard h2 { font-size: 20px; } .onboard h3 { margin-top: 20px; }

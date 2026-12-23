@@ -80,17 +80,20 @@ function syncChips(sid = isMulti() ? null : teamList()[0].sid) {
 function renderSyncChip() {
   const ys = activeSyncs(), worst = ['error', 'ask', 'none', 'ok'].map(k => ys.find(y => y.S.status === k)).find(Boolean) || ys[0], S = worst.S, el = $('#syncChip'); // 複数のチームなら、いちばん悪い状態を出す
   const names = k => isMulti() ? `「${ys.filter(y => y.S.status === k).map(y => teamName(y.sid)).join('」「')}」の` : '', my = meIn(mainSid());
-  const [txt, cls] = DEMO ? [`お試し：${memberName(my)}（${(DEMO_VIEWS.find(v => v[0] === my) || [])[1] || ROLE_LABELS[getMember(my)?.role] || ''}）`, ''] : !S.dir ? ['共有なし', 'warn'] : S.status === 'ask' ? ['要接続', 'warn'] : S.status === 'error' ? ['同期エラー', 'danger'] : S.busy && !S.lastAt ? ['同期中…', ''] : [`同期 ${S.lastAt ? fmtTime(S.lastAt) : ''}`, 'ok'];
-  el.textContent = txt; el.className = 'chip chip-btn ' + cls; el.title = DEMO ? 'クリックで視点を切り替え' : S.error || 'クリックで今すぐ同期';
+  const [txt, cls] = DEMO ? [`お試し：${memberName(my)}（${(DEMO_VIEWS.find(v => v[0] === my) || [])[1] || ROLE_LABELS[getMember(my)?.role] || ''}）`, ''] : !S.dir ? ['共有なし', 'warn'] : S.status === 'ask' ? ['要接続', 'warn'] : S.status === 'error' ? ['同期エラー', 'danger'] : S.busy && !S.lastAt ? ['読み込み中…', ''] : [`同期 ${S.lastAt ? fmtTime(S.lastAt) : ''}`, 'ok'];
+  const busy = ys.some(y => y.S.busy && y.S.dir), first = ys.some(y => y.S.busy && y.S.dir && y.S.first);
+  el.innerHTML = (busy ? '<span class="spinner" aria-hidden="true"></span> ' : '') + esc(txt); el.className = 'chip chip-btn ' + cls; el.title = DEMO ? 'クリックで視点を切り替え' : S.error || 'クリックで今すぐ同期';
   const b = $('#banner');
   const html = S.status === 'ask' ? `<span>📁 ${esc(names('ask'))}共有フォルダへの接続が切れています。チームの更新が届かず、自分の実績も共有されません。</span><button class="btn primary small" data-act="sync-now">つなぐ</button>`
-    : S.status === 'error' ? `<span>⚠ ${esc(names('error'))}同期ができません：${esc(S.error)}　記録はこのPCに保存されているので、作業は続けられます。</span><button class="btn small" data-act="sync-now">再試行</button>` : '';
+    : S.status === 'error' ? `<span>⚠ ${esc(names('error'))}同期ができません：${esc(S.error)}　記録はこのPCに保存されているので、作業は続けられます。</span><button class="btn small" data-act="sync-now">再試行</button>`
+    : first && !DEMO ? '<i class="spinner" aria-hidden="true"></i><span>共有フォルダから最新の状態を読み込んでいます…　待たずに ▶ で始められます。</span>' : '';
+  b.classList.toggle('info', first && !!html && !['ask', 'error'].includes(S.status));
   b.hidden = !html; setHtml(b, html);
   const bad = $('#settingsBody .sync-status'); if (ui.view === 'settings' && bad) { bad.innerHTML = syncChips(); $$('[data-sync-of]').forEach(x => { x.innerHTML = syncChips(spFrom(x.dataset.syncOf)); }); }
 }
 ACTIONS['sync-now'] = async () => {
   if (!activeSyncs().some(y => y.S.dir)) { setView('settings'); return; }
-  const n = await syncAll({ request: true }), ng = activeSyncs().filter(y => y.S.status !== 'ok'), pre = y => isMulti() ? teamName(y.sid) + '：' : '';
+  const n = await withBusy('共有フォルダと同期しています…', () => syncAll({ request: true })), ng = activeSyncs().filter(y => y.S.status !== 'ok'), pre = y => isMulti() ? teamName(y.sid) + '：' : '';
   toast(ng.length ? ng.map(y => pre(y) + (y.S.error || (y.S.dir ? 'アクセスが許可されませんでした' : '共有フォルダが未設定です'))).join(' / ') : `同期しました${n ? `（${n}件の更新）` : ''}`); renderAll();
 };
 ACTIONS['choose-dir'] = async el => {
@@ -102,15 +105,15 @@ ACTIONS['choose-dir'] = async el => {
 ACTIONS['export-file'] = () => downloadText(`team_clock_${stamp()}.json`, JSON.stringify(bundle()));
 ACTIONS['add-hol'] = () => { const d = $('#holDate').value; if (!d) { toast('日付を入れてください'); return; } const work = !!$('#holWork').value; setCfg({ holidays: [...cfg().holidays.filter(h => h.date !== d), { date: d, name: $('#holName').value.trim() || (work ? '出勤日' : '休日'), work }].sort((a, b) => a.date < b.date ? -1 : 1) }); document.activeElement.blur(); commit(); };
 ACTIONS['del-hol'] = (el, d) => { setCfg({ holidays: cfg().holidays.filter(h => h.date !== d) }); commit(); };
-ACTIONS.wipe = async () => { const r = await promptDialog({ title: '最終確認', text: 'このPCのデータを消去します。確認のため「消去」と入力してください。', fields: [{ name: 'w', placeholder: '消去' }], ok: '消去する' }); if (r?.w === '消去') { await wipeAll(); location.reload(); } else if (r) toast('中止しました'); };
-ACTIONS['demo-reset'] = async () => { await wipeAll(); try { await (await navigator.storage.getDirectory()).removeEntry('team-demo', { recursive: true }); } catch { /* なければよい */ } for (const s of DEMO_SIDS) { try { await (await navigator.storage.getDirectory()).removeEntry('team-demo-' + s, { recursive: true }); } catch { /* なければよい */ } } location.reload(); };
+ACTIONS.wipe = async () => { const r = await promptDialog({ title: '最終確認', text: 'このPCのデータを消去します。確認のため「消去」と入力してください。', fields: [{ name: 'w', placeholder: '消去' }], ok: '消去する' }); if (r?.w === '消去') { await withBusy('消去しています…', wipeAll); location.reload(); } else if (r) toast('中止しました'); };
+ACTIONS['demo-reset'] = () => withBusy('お試しのデータを作り直しています…', async () => { await wipeAll(); try { await (await navigator.storage.getDirectory()).removeEntry('team-demo', { recursive: true }); } catch { /* なければよい */ } for (const s of DEMO_SIDS) { try { await (await navigator.storage.getDirectory()).removeEntry('team-demo-' + s, { recursive: true }); } catch { /* なければよい */ } } location.reload(); });
 
 function bindSettings() {
   const root = $('#settingsBody');
   root.addEventListener('toggle', e => { const d = e.target.closest('.set-panel'); if (!d || d !== e.target) return; if (d.open) openPanels.add(d.dataset.key); else openPanels.delete(d.dataset.key); localStorage.setItem(OPEN_KEY, JSON.stringify([...openPanels])); root._html = null; }, true);
   root.addEventListener('change', async e => {
     const el = e.target, s = store.settings;
-    if (el.id === 'importFile' || el.id === 'importPersonal') { await importFiles(el); return; }
+    if (el.id === 'importFile' || el.id === 'importPersonal') { await withBusy('ファイルを取り込んでいます…', () => importFiles(el)); return; }
     const val = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Math.max(num(el.min, -1e9), Math.min(num(el.max, 1e9), num(el.value, NaN))) : el.value;
     if (el.type === 'number' && !Number.isFinite(val)) { el.blur(); root._html = null; renderSettings(); return; }
     if (el.dataset.set) {
@@ -230,7 +233,7 @@ async function runBackup({ manual = false } = {}) {
   if (ui.view === 'settings') { $('#settingsBody')._html = null; renderSettings(); }
 }
 function checkBackup() { const s = store.settings, every = BACKUP_MS[s.backupEvery]; if (every && eachMine(() => isManager()).some(Boolean) && !store.frozen && now() - num(s.backupLastAt) >= every) runBackup(); }
-ACTIONS['backup-now'] = () => runBackup({ manual: true });
+ACTIONS['backup-now'] = () => withBusy('バックアップしています…', () => runBackup({ manual: true }));
 ACTIONS['backup-choose'] = async () => {
   if (!canUseDir()) { toast('このブラウザではフォルダを選べません（Edge か Chrome で開いてください）'); return; }
   try { const d = await window.showDirectoryPicker({ id: 'task-clock-backup', mode: 'readwrite' }); await kvSet('backupDir', d); backupDir = d; Object.assign(store.settings, { backupCustom: true, backupDirName: d.name, backupError: '' }); saveSettings(); renderSettings(); toast(`バックアップ先を「${d.name}」にしました`); }

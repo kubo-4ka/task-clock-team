@@ -15,7 +15,7 @@ function toast(msg, action = null, ms = 4000) {
   const el = $('#toast');
   el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="toast-act">${esc(action.label)}</button>` : ''}<button class="toast-x" aria-label="閉じる">×</button>`;
   // 開いているダイアログの裏に隠れないよう、一番手前のダイアログの中へ移す
-  ([...$$('dialog[open]')].pop() || document.body).appendChild(el);
+  ([...$$('dialog[open]:not(#busyDialog)')].pop() || document.body).appendChild(el);
   el.hidden = false;
   if (action) el.querySelector('.toast-act').onclick = () => { el.hidden = true; action.fn(); };
   el.querySelector('.toast-x').onclick = () => { el.hidden = true; };
@@ -36,6 +36,28 @@ function applyNav() {
   document.body.classList.toggle('nav-bottom', pos === 'bottom' || (pos !== 'top' && matchMedia('(max-width: 760px)').matches));
   document.documentElement.style.setProperty('--nav-h', (document.body.classList.contains('nav-bottom') ? $('#tabs').offsetHeight : 0) + 'px');
 }
+/* ---------- 処理中の表示 ----------
+ * 押した後に待ち時間が出る処理を包む。終わるまで画面を覆い、二重に押せないようにする。
+ * delay を渡すと、それより長くかかった時だけ出す。長引いた時は、閉じて裏で続けることもできる */
+const busyUi = { n: 0, at: 0, timer: null };
+async function withBusy(text, fn, { delay = 0 } = {}) {
+  const d = $('#busyDialog'), wait = ms => new Promise(r => setTimeout(r, ms)), prev = $('#busyText').textContent;
+  const tick = () => {
+    const sec = Math.floor((Date.now() - busyUi.at) / 1000);
+    $('#busySub').textContent = [syncStep(), sec >= 3 ? `${sec}秒` : ''].filter(Boolean).join('　');
+    $('#busyLong').hidden = sec < 10;
+  };
+  const show = () => { if (d.open) return; busyUi.at = Date.now(); tick(); clearInterval(busyUi.timer); busyUi.timer = setInterval(tick, 250); d.showModal(); };
+  busyUi.n++; $('#busyText').textContent = text;
+  const later = delay ? setTimeout(show, delay) : show();
+  try { await wait(30); return await fn(); } // 先に画面へ出してから始める
+  finally {
+    clearTimeout(later);
+    const rest = 500 - (Date.now() - busyUi.at); if (d.open && busyUi.n === 1 && rest > 0) await wait(rest); // 一瞬だけ光って消えないように
+    if (--busyUi.n) $('#busyText').textContent = prev; else { clearInterval(busyUi.timer); if (d.open) d.close(); }
+  }
+}
+whileBusy = withBusy;
 function openDlg(id) { const d = $('#' + id); if (!d.open) d.showModal(); }
 function closeDlg(id) { const d = $('#' + id); if (d.open) d.close(); }
 function stat(label, value, sub = '', cls = '', act = '') {

@@ -228,8 +228,8 @@ async function writeCsvFiles(list) { // list: [[ファイル名, rows]]
   for (const [n, rows] of list) { const w = await (await dir.getFileHandle(n, { create: true })).createWritable(); try { await w.write(csvText(rows)); await w.close(); } catch (e) { try { await w.abort(); } catch { /* 中断済み */ } throw e; } }
   toast(`「${dir.name}」フォルダに ${list.length}個 書き出しました：${list.map(x => x[0]).join('、')}`, null, 9000);
 }
-ACTIONS['csv-export'] = async () => { try { await writeCsvFiles(CSV_ORDER.map(t => [`${CSV_TYPES[t].file}.csv`, csvRowsOf(t)])); } catch (e) { toast('書き出せませんでした：' + e.message); } };
-ACTIONS['csv-template'] = async () => { try { await writeCsvFiles(CSV_ORDER.map(t => [`ひな形_${CSV_TYPES[t].file}.csv`, csvTemplate(t)])); } catch (e) { toast('書き出せませんでした：' + e.message); } };
+ACTIONS['csv-export'] = async () => { const sid = scope(); try { await withBusy('CSVを書き出しています…', () => writeCsvFiles(within(sid, () => CSV_ORDER.map(t => [`${CSV_TYPES[t].file}.csv`, csvRowsOf(t)])))); } catch (e) { toast('書き出せませんでした：' + e.message); } };
+ACTIONS['csv-template'] = async () => { try { await withBusy('ひな形を書き出しています…', () => writeCsvFiles(CSV_ORDER.map(t => [`ひな形_${CSV_TYPES[t].file}.csv`, csvTemplate(t)]))); } catch (e) { toast('書き出せませんでした：' + e.message); } };
 ACTIONS['csv-choose'] = async () => {
   if (!canUseDir()) { toast('このブラウザではフォルダを選べません（Edge か Chrome で開いてください）'); return; }
   try { const d = await window.showDirectoryPicker({ id: 'task-clock-csv', mode: 'readwrite' }); await kvSet('csvDir', d); csvDirH = d; Object.assign(store.settings, { csvCustom: true, csvDirName: d.name }); saveSettings(); renderSettings(); toast(`CSVのフォルダを「${d.name}」にしました`); }
@@ -300,6 +300,6 @@ function applyCsvPlan() {
 }
 function bindCsv() {
   $('#csvBody').addEventListener('change', e => { const s = e.target.closest('[data-csv-type]'); if (s) { csvPlan.items[+s.dataset.csvType].type = s.value; csvPlan.items.sort((a, b) => CSV_ORDER.indexOf(a.type) - CSV_ORDER.indexOf(b.type)); buildCsvPlan(); } });
-  $('#csvApplyBtn').onclick = applyCsvPlan;
+  $('#csvApplyBtn').onclick = () => withBusy('取り込んでいます…', async () => applyCsvPlan());
   $('#csvFile').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) await previewCsv(fs); };
 }

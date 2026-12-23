@@ -494,7 +494,8 @@ function showDemoPicker(canCancel = false) {
   $$('[data-demo-view]', el).forEach(b => { b.onclick = () => demoPick(b.dataset.demoView); });
   if ($('#demoCancel')) $('#demoCancel').onclick = () => { el.hidden = true; };
 }
-async function demoPick(id) {
+const demoPick = id => withBusy('視点を切り替えています…', () => demoPickIn(id));
+async function demoPickIn(id) {
   if (store.timer.running) stopTimer({ discard: true }); // お試しの計測は残さない
   const v = DEMO_VIEWS.find(x => x[0] === id), today = todayKey(), lim = addDaysKey(today, 3);
   const s = { ...structuredClone(LOCAL_DEFAULTS), ...demoTeams(id), viewMode: v[4], seenSince: now() - 2 * DAY_MS, idleNotifyMin: 0 };
