@@ -28,8 +28,8 @@ function renderStandup() {
   const units = loadUnits().filter(u => !grp || (u.type === 'member' ? inGroup(u.id, grp) : unitMembers(u).length));
   const all = recordsInRange(bizDayStartOfKey(addDaysKey(today, -21)), bizDayStartOfKey(today) - 1, { includeRunning: false });
   const off = members().filter(m => m.daysOff.includes(today) && !maskBp(m.id) && (!grp || inGroup(m.id, grp))).map(m => m.name);
-  const li = (t, extra = '') => `<li><button class="link" data-act="edit-task" data-id="${esc(t.id)}">${esc(taskTitle(t))}</button>${extra}</li>`;
-  /* 前回の実績は「時間」と「完了」に分けて折り畳める。開閉は描き直しても保つ */
+  const li = (t, extra = '') => `<li><button class="link ${t.doneAt ? 'su-done' : ''}" data-act="edit-task" data-id="${esc(t.id)}"${t.doneAt ? ' title="完了"' : ''}>${esc(taskTitle(t))}</button>${extra}</li>`; // 完了は Done の一覧と同じ見た目
+  /* 前回の実績は「完了」と「時間」に分けて折り畳める。開閉は描き直しても保つ */
   const fold = (u, kind, label, items) => { const k = `${u.id}:${kind}`; return `<details class="su-fold" data-fold="${esc(k)}" ${suClosed.has(k) ? '' : 'open'}><summary>${label}</summary>${items}</details>`; };
   /* 案件ごとにまとめる。並びは渡した順（案件なしは最後）。rows は { pid, name, html, sec, rest }、rest は名前を出さずに件数だけ数える行 */
   const byProject = rows => {
@@ -65,8 +65,8 @@ function renderStandup() {
     return `<article class="panel standup-card ${isOff ? 'archived' : ''}"><div class="panel-head"><h3>${esc(u.name)}</h3><span class="muted small">${esc(u.sub || '')}</span></div>
       <div class="task-meta">${isOff ? '<span class="chip danger">本日休暇</span>' : ''}${held.length ? `<span class="chip" title="担当している未完了のタスク（予定・定例を除く）">持ちタスク ${held.length}件${heldMin ? `・残り ${fmtMin(heldMin)}` : ''}</span>` : '<span class="chip warn" title="予定・定例以外に担当している未完了のタスクがありません">持ちタスクなし</span>'}${pct < 100 ? `<span class="chip outside" title="チームに関わる割合">兼務 チーム${pct}%</span>` : ''}${u.load ? `<span class="chip ${u.load.status === 'over' || u.load.status === 'short' ? 'danger' : u.load.status === 'under' ? 'warn' : ''}">負荷 ${u.load.pct}%</span>` : ''}${lv ? `<span class="chip ok"><span class="live-dot"></span>計測中：${esc(lv.label || '作業中')}</span>` : ''}</div>
       <h4>前回（${fmtDay(pk)}）<span class="muted small">${teamSec ? `チーム ${fmtDur(teamSec)}` : '記録なし'}${outSec ? `／チーム外 ${fmtDur(outSec)}（チーム ${share}%）` : ''}</span></h4>
-      ${sorted.length ? fold(u, 'time', `時間（${by.size}件・${fmtDur(teamSec)}）`, byProject(timeRows)) : ''}
       ${doneY.length ? fold(u, 'done', `✓ 完了（${doneY.length}件）`, taskRows(doneY)) : ''}
+      ${sorted.length ? fold(u, 'time', `時間（${by.size}件・${fmtDur(teamSec)}）`, byProject(timeRows)) : ''}
       <h4>今日</h4>${plan.length ? taskRows(plan, t => ` <span class="muted small">${t.state === 'calendar' ? '📅 ' + esc(fmtDue(t.due)) : t.due ? '期限 ' + esc(fmtDue(t.due)) : '前回の続き'}${t.progress ? `・${num(t.progress)}%` : ''}</span>`) : '<ul class="su-list"><li class="muted">期限が近いもの・予定はありません</li></ul>'}
       ${outToday.length ? `<ul class="su-list">${outToday.map(t => `<li class="muted">🔒 ${esc(fmtDue(t.due).replace(/^.*?(\d+:\d+)$/, '$1'))} ${esc(outsideHidden(t) ? OUTSIDE_LABEL : t.title)}（チーム外）</li>`).join('')}</ul>` : ''}
       ${stuck.length ? `<h4 class="danger-text">⛔ 詰まり・回答待ち</h4>${taskRows(stuck, t => ` <span class="muted small">${esc(t.issue ? `${t.issue.kind}：${t.issue.text}` : 'Waiting（回答待ち）')}</span>`)}` : ''}</article>`;
