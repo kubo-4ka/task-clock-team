@@ -22,6 +22,18 @@ function workdaysBetween(from, to, isOn = isWorkday) {
   for (let k = from, i = 0; k <= to && i < 400; k = addDaysKey(k, 1), i++) if (isOn(k)) n++;
   return n;
 }
+/* 放置・未割当などの経過日数。暦日か勤務日かはチームの設定による（勤務日は起点の日を0日目とし、翌日以降の勤務日だけ数える） */
+const AGE_MODES = { calendar: '暦日（土日祝も数える）', work: '勤務日（休日を数えない）' };
+const ageUnit = () => cfg().ageMode === 'work' ? '勤務日' : '日';
+function ageDays(fromTs) {
+  if (cfg().ageMode !== 'work') return daysBetween(fromTs);
+  const from = dateKey(fromTs), today = todayKey();
+  return memo('age:' + from + ':' + today, () => {
+    let n = 0;
+    for (let k = today, i = 0; k > from && i < 4000; k = addDaysKey(k, -1), i++) if (isWorkday(k)) n++;
+    return n;
+  });
+}
 function addWorkdays(key, n) {
   let k = key, guard = 0;
   while (n > 0 && guard++ < 800) { k = addDaysKey(k, 1); if (isWorkday(k)) n--; }
@@ -154,7 +166,7 @@ const CATS = {
 const SEV_RANK = { critical: 0, warning: 1, info: 2 };
 function taskAlerts(t) { return within(spOf(t), () => taskAlertsIn(t)); }
 function taskAlertsIn(t) {
-  const out = [], c = cfg(), s = store.settings, today = todayKey();
+  const out = [], c = cfg(), s = store.settings, today = todayKey(), du = ageUnit();
   const add = (cat, sev, label, detail) => out.push({ id: `${cat}:${label}:${t.id}`, cat, sev, label, detail, title: t.title, taskId: t.id, projectId: t.projectId, memberId: t.assigneeId, groupId: t.groupId });
   if (t.doneAt) return out;
   const rem = remainMin(t), est = estMinOf(t), actMin = taskActualSec(t.id) / 60;
@@ -163,12 +175,12 @@ function taskAlertsIn(t) {
 
   // 課題・詰まり
   if (t.issue) {
-    const age = daysBetween(t.issue.at);
-    add('block', age >= c.issueDays ? 'critical' : 'warning', t.issue.kind || '課題あり', `${t.issue.text || '内容の記載なし'}（${age ? age + '日経過' : '本日から'}）`);
+    const age = ageDays(t.issue.at);
+    add('block', age >= c.issueDays ? 'critical' : 'warning', t.issue.kind || '課題あり', `${t.issue.text || '内容の記載なし'}（${age ? age + du + '経過' : '本日から'}）`);
   }
   if (t.state === 'waiting') {
     if (t.review && t.review <= today) add('block', 'warning', '確認日到来', `回答待ちの確認日 ${fmtDue(t.review)}`);
-    else if (!t.review && daysBetween(last) >= s.waitingStaleDays) add('block', 'warning', '回答待ち長期化', `${daysBetween(last)}日動きなし・確認日なし`);
+    else if (!t.review && ageDays(last) >= s.waitingStaleDays) add('block', 'warning', '回答待ち長期化', `${ageDays(last)}${du}動きなし・確認日なし`);
   }
   // 遅延
   if (isOverdue(t) && t.state === 'calendar') add('stale', 'warning', '完了忘れ', `予定 ${fmtDue(t.due)} のまま完了になっていません（終わっていれば ✓、まだなら日時を変更）`);
@@ -186,16 +198,16 @@ function taskAlertsIn(t) {
   if (est && actMin - est >= 30 && actMin > est * 1.2) add('delay', actMin > est * 1.5 ? 'critical' : 'warning', '想定時間超過', `想定 ${fmtMin(est)} → 実績 ${fmtMin(actMin)}（${Math.round(actMin / est * 100)}%）`);
   if (t.dueLog.length >= 2) add('delay', 'warning', `期日変更 ${t.dueLog.length}回`, t.dueLog.slice(-3).map(d => `${fmtDue(d.from)}→${d.to ? fmtDue(d.to) : 'なし'}`).join('、'));
   // 放置
-  if (held && t.held && daysBetween(t.held.at) >= c.staleDays) add('stale', 'warning', '中断したまま', `${daysBetween(t.held.at)}日前に中断（${t.held.reason || '理由の記載なし'}）`);
+  if (held && t.held && ageDays(t.held.at) >= c.staleDays) add('stale', 'warning', '中断したまま', `${ageDays(t.held.at)}${du}前に中断（${t.held.reason || '理由の記載なし'}）`);
   else if (!t.issue && !held && t.state !== 'waiting' && t.state !== 'calendar' && !isOverdue(t)) {
-    const age = daysBetween(last);
-    if (t.state === 'inbox' && daysBetween(t.createdAt) >= s.inboxStaleDays && age >= s.inboxStaleDays) add('stale', 'info', 'Inbox放置', `${age}日 振り分けられていません`);
-    else if (t.state === 'next' && age >= c.staleDays && !(t.start && t.start > today)) add('stale', 'warning', '長期間動きなし', `${age}日 記録も更新もありません`);
+    const age = ageDays(last);
+    if (t.state === 'inbox' && ageDays(t.createdAt) >= s.inboxStaleDays && age >= s.inboxStaleDays) add('stale', 'info', 'Inbox放置', `${age}${du} 振り分けられていません`);
+    else if (t.state === 'next' && age >= c.staleDays && !(t.start && t.start > today)) add('stale', 'warning', '長期間動きなし', `${age}${du} 記録も更新もありません`);
   }
   // 計画の抜け
   if (t.groupOk && t.groupId) { /* グループ宛てで問題なし */ }
   else if (!t.assigneeId && !t.groupId) add('plan', 'warning', '担当なし', '担当者・グループが決まっていません');
-  else if (!t.assigneeId && t.groupId && !t.outside && daysBetween(t.assignedAt || t.createdAt) >= c.groupWaitDays) add('plan', 'warning', 'グループ内で担当未割当', `${groupName(t.groupId)} 宛てのまま ${daysBetween(t.assignedAt || t.createdAt)}日`);
+  else if (!t.assigneeId && t.groupId && !t.outside && ageDays(t.assignedAt || t.createdAt) >= c.groupWaitDays) add('plan', 'warning', 'グループ内で担当未割当', `${groupName(t.groupId)} 宛てのまま ${ageDays(t.assignedAt || t.createdAt)}${du}`);
   return out;
 }
 /* チーム全体の問題一覧 */

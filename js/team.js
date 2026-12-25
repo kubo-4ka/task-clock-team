@@ -273,6 +273,7 @@ function renderMembers() {
 
 /* ================= 競合 ================= */
 function fmtValue(field, v) {
+  if (field === 'ageMode') return AGE_MODES[v] || String(v);
   if (v === '' || v == null || v === 0) return field === 'doneAt' ? '未完了' : '（なし）';
   if (field === 'assigneeId' || field === 'leaderId' || field === 'createdBy') return personLabel(v);
   if (field === 'groupId') return groupName(v) || String(v);

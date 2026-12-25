@@ -169,7 +169,7 @@ test('代理入力：BP責任者は自社の人だけ。サブリーダー以上
   d.run(`store.settings.me='a1'; putRecord({id:'r1',startedAt:${clock.t - 36e5},endedAt:${clock.t}}); store.settings.me='b1'; putRecord({id:'r2',startedAt:${clock.t - 36e5},endedAt:${clock.t}}); store.settings.me='lead'`);
   assert.deepEqual(d.j(`['r1','r2'].map(i=>canEditRecord(getRecord(i)))`), [true, false]);
 });
-test('翌営業日は休日と自分の休暇を飛ばす', () => {
+test('翌勤務日は休日と自分の休暇を飛ばす', () => {
   const d = solo(); assert.equal(d.run(`myNextWorkKey('2026-12-17')`), '2026-12-18'); assert.equal(d.run(`myNextWorkKey('2026-12-18')`), '2026-12-21');
   d.run(`patchEnt('member','m',{daysOff:['2026-12-21']}); commit()`); assert.equal(d.run(`myNextWorkKey('2026-12-18')`), '2026-12-22');
 });
@@ -251,4 +251,21 @@ test('代わりに停止：チーム外は中身を出さず、時間は本人�
   b.run(`startTimer({taskId:'o1'}); commit()`); await all(); const s = b.run('store.timer.startedAt'); tick(300);
   a.run(`stopFor(runningLive('m1'),${s + 18e5}); commit()`); assert.deepEqual(recsOf1(a), []); await all();
   assert.equal(b.run('store.timer.running'), false); assert.deepEqual(recsOf1(b), [['o1', 30, '', '']]);
+});
+test('放置などの日数：初期値は暦日、勤務日にすると土日祝・登録した休日を数えない', () => {
+  const t0 = clock.t, d = solo(), at = (day, h = 9) => { clock.t = new Date(2026, 11, day, h).getTime(); };
+  const label = id => d.j(`taskAlerts(store.ents.task.get('${id}')).filter(a=>['グループ内で担当未割当','長期間動きなし','中断したまま','課題あり'].includes(a.label)).map(a=>[a.label,a.sev,a.detail])`);
+  try {
+    at(18, 17); // 金曜
+    d.run(`createEnt('group',{name:'G'},'g'); createEnt('task',{title:'未割当',groupId:'g'},'w1'); createEnt('task',{title:'放置',assigneeId:'m',state:'next'},'w2'); createEnt('task',{title:'詰まり',assigneeId:'m',issue:{text:'x',at:${clock.t}}},'w3'); commit()`);
+    at(20); assert.deepEqual(label('w1'), [['グループ内で担当未割当', 'warning', 'G 宛てのまま 2日']]); // 日曜
+    d.run(`setCfg({ageMode:'work'}); commit()`); assert.deepEqual(label('w1'), []);
+    at(21); assert.deepEqual(label('w1'), []); assert.equal(label('w3')[0][1], 'warning');
+    at(22, 0); assert.deepEqual(label('w1'), [['グループ内で担当未割当', 'warning', 'G 宛てのまま 2勤務日']]); assert.equal(label('w3')[0][1], 'critical'); assert.match(label('w3')[0][2], /2勤務日経過/);
+    d.run(`setCfg({holidays:[{date:'2026-12-22',name:'休業'}]}); commit()`); assert.deepEqual(label('w1'), []);
+    at(23); assert.equal(label('w1').length, 1);
+    at(25); assert.deepEqual(label('w2'), []); // 12/18 から4勤務日（22日が休み）
+    at(28); assert.deepEqual(label('w2'), [['長期間動きなし', 'warning', '5勤務日 記録も更新もありません']]);
+    d.run(`setCfg({ageMode:'calendar'}); commit()`); assert.match(label('w2')[0][2], /^10日 /);
+  } finally { clock.t = t0; }
 });

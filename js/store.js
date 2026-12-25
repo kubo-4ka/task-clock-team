@@ -1,7 +1,7 @@
 'use strict';
 /* データ層：チームの共有データ（IndexedDB）と、この端末だけの設定（localStorage） */
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.1';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const NS = DEMO ? 'taskClockTeamDemo' : 'taskClockTeam';
 const LS_SETTINGS = NS + '.settings', LS_TIMER = NS + '.timer';
@@ -38,7 +38,7 @@ const DEFAULTS = {
     name: '', baseMinutes: 480, offWeekdays: [0, 6], nationalHolidays: true, holidays: [],
     kinds: ['案件', '不備', '障害', '打ち合わせ', '定例作業', '当番', '問い合わせ', '事務総務', 'その他'],
     process: 'waterfall', units: [...PROCESS_PRESETS.waterfall.units], categories: [...PROCESS_PRESETS.waterfall.categories],
-    overPct: 100, underPct: 50, windowDays: 5, staleDays: 5, issueDays: 2, groupWaitDays: 2, silentHours: 24, monthOverLimitHours: 45,
+    overPct: 100, underPct: 50, windowDays: 5, ageMode: 'calendar', staleDays: 5, issueDays: 2, groupWaitDays: 2, silentHours: 24, monthOverLimitHours: 45,
     bpAggregate: true, del: false
   }
 };
@@ -53,7 +53,7 @@ const FIELD_LABELS = {
   start: '着手予定', due: '期限', estimateMin: '想定時間', estDays: '想定日数', progress: '進捗', repeat: '繰り返し', repeatDays: '繰り返しの曜日', usualTime: 'いつもの時刻', review: '確認日', quants: '数量', inputs: 'インプット', outputs: 'アウトプット',
   issue: '課題・詰まり', doneAt: '完了', dueLog: '期限の変更履歴', del: '削除', groups: '所属', role: '役割', mainWork: 'メイン担当', skills: '経験分野', certs: '資格', capMin: '1日の稼働時間', teamPct: 'チームに関わる割合', outside: 'チーム外', overPct: '過負荷の閾値', underPct: '不足の閾値',
   daysOff: '休暇', active: '在籍', groupOk: 'グループ宛てで問題なし', code: '識別コード', formal: '正式名称', from: '参画・開始日', to: '退場・終了日', no: '番号', archived: 'アーカイブ', budgetMin: '予算工数', leaderId: '責任者', color: '色', baseMinutes: '基準時間', offWeekdays: '休みの曜日', nationalHolidays: '祝日', holidays: '休日一覧', kinds: '大分類の一覧', units: '単位の一覧', categories: '工程の一覧', process: '開発の進め方',
-  windowDays: '負荷を見る日数', staleDays: '放置とみなす日数', issueDays: '課題長期化の日数', groupWaitDays: '未割当の日数', silentHours: '未更新とみなす時間', monthOverLimitHours: '月の時間外の上限', bpAggregate: 'BPの会社単位表示', createdBy: '登録者'
+  windowDays: '負荷を見る日数', ageMode: '放置などの日数の数え方', staleDays: '放置とみなす日数', issueDays: '課題長期化の日数', groupWaitDays: '未割当の日数', silentHours: '未更新とみなす時間', monthOverLimitHours: '月の時間外の上限', bpAggregate: 'BPの会社単位表示', createdBy: '登録者'
 };
 
 const LOCAL_DEFAULTS = {

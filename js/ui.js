@@ -355,10 +355,10 @@ function renderHomeIn() {
     + (doneToday.length ? `<details><summary>今日完了 ${doneToday.length}件</summary><div class="task-list">${doneToday.map(t => taskCard(t)).join('')}</div></details>` : '');
   $('#alertList').innerHTML = alerts.length ? alerts.slice(0, 10).map(a => alertRow(a)).join('') + (alerts.length > 10 ? `<p class="muted small">ほか ${alerts.length - 10}件</p>` : '') : '<div class="empty">問題はありません 👍</div>';
   renderTimeline(recs, gaps, ws);
-  // 翌営業日が期日：休日・自分の休暇をはさむ時は、その間の日付の分も出す。所属グループ宛ても含む
+  // 翌勤務日が期日：休日・自分の休暇をはさむ時は、その間の日付の分も出す。所属グループ宛ても含む
   const nextKey = myNextWorkKey(key), soon = [...mine, ...grp].filter(t => dueKey(t) > key && dueKey(t) <= nextKey).sort(taskSort);
   $('#nextDayHint').textContent = `${fmtDayFull(nextKey)}${addDaysKey(key, 1) < nextKey ? ' まで（間の休みを含む）' : ''}`;
-  $('#nextDayList').innerHTML = soon.length ? soon.map(t => taskCard(t)).join('') : '<div class="empty">翌営業日が期日のタスクはありません</div>';
+  $('#nextDayList').innerHTML = soon.length ? soon.map(t => taskCard(t)).join('') : '<div class="empty">翌勤務日が期日のタスクはありません</div>';
   const next = mine.filter(t => t.state === 'next' && !isToday(t)).sort(taskSort);
   $('#nextList').innerHTML = next.length ? next.slice(0, 10).map(t => taskCard(t)).join('') + (next.length > 10 ? `<p class="muted small">ほか ${next.length - 10}件</p>` : '') : '<div class="empty">Next はありません。Inbox を振り分けましょう</div>';
 }
