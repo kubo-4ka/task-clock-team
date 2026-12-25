@@ -1,7 +1,7 @@
 'use strict';
 /* データ層：チームの共有データ（IndexedDB）と、この端末だけの設定（localStorage） */
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const NS = DEMO ? 'taskClockTeamDemo' : 'taskClockTeam';
 const LS_SETTINGS = NS + '.settings', LS_TIMER = NS + '.timer';
@@ -576,6 +576,38 @@ function stopTimer({ endAt = now(), discard = false } = {}) {
   return { rec, resume: tm.resume, tooShort: !discard && dur < minSec, minSec };
 }
 
+/* 止め忘れた計測を、ほかの人が代わりに止める（サブリーダー以上など、代理入力できる人）。
+ * 「止めた」という合図は、本人の実績の記録そのもの。IDを 端末＋開始時刻 で決めるので、どの端末でも「その計測はもう止まった」と分かる。
+ * 本人のPCが閉じていてもチームの表示はすぐ止まり、本人のPCは次に同期した時に、手元の計測を記録せずに終える（二重に記録しない） */
+const stopId = (dev, startedAt) => `ts_${dev}_${startedAt}`;
+const isStopped = l => !!l?.timer && store.recs.has(stopId(l.dev, l.timer.startedAt)); // 後で記録を消しても、止まったまま
+const livesOf = id => [...store.live.values()].filter(l => l.memberId === id).map(l => isStopped(l) ? { ...l, timer: null } : l);
+/* ほかの人の計測中のもの（PCが複数あれば、更新が新しい方） */
+const runningLive = id => livesOf(id).filter(l => l.timer).sort((a, b) => b.at - a.at)[0] || null;
+function stopFor(l, endAt) {
+  if (!l?.timer || isStopped(l) || !canProxyFor(l.memberId) || !(endAt > l.timer.startedAt)) return null;
+  const { taskId, label, startedAt } = l.timer, outside = !taskId && label === OUTSIDE_LABEL; // チーム外は中身が分からないので合図だけ送り、本人のPCが記録する
+  return within(l.sp, () => putRecord({ id: stopId(l.dev, startedAt), memberId: l.memberId, taskId, levels: taskId || outside ? [] : label.split(' › '), tags: tagsForTask(getTask(taskId)), startedAt, endedAt: endAt, source: outside ? 'stop-outside' : 'stopped', proxyBy: me(), del: outside }));
+}
+/* 本人のPC側：代わりに止められていたら、手元の計測を終える。届く前に自分でも止めていた時は、自分の記録を残して代理の分を消す */
+function applyRemoteStops() {
+  const tm = store.timer, r = tm.running && store.recs.get(stopId(store.dev, tm.startedAt)), pre = stopId(store.dev, '');
+  if (r) {
+    if (r.source === 'stop-outside') stopTimer({ endAt: r.endedAt });
+    else {
+      const f = {}; if (tm.note && !r.note) f.note = tm.note; if (tm.taskId && !r.taskId) Object.assign(f, { taskId: tm.taskId, levels: [], tags: tm.tags });
+      if (!r.del && Object.keys(f).length) updateRecord(r.id, f);
+      stopTimer({ discard: true });
+    }
+  }
+  for (const [id, x] of [...store.recs]) {
+    if (!id.startsWith(pre) || x.del) continue;
+    const s = +id.slice(pre.length);
+    if ((idx.byMember.get(x.memberId) || []).some(y => !store.recs.get(y.id)?.del && y.source === 'timer' && y.startedAt === s)) putRecord({ ...x, del: true });
+  }
+  return !!r;
+}
+
 /* チーム外タスクの記録（チームの集計・負荷に入れない） */
 const isOutsideRec = r => !!store.ents.task.get(r.taskId)?.outside;
 /* 期間の記録。member を省くと今のチームの全員、'*' は自分（全チームの合計）。team: チーム外タスクの記録を除く */
@@ -592,7 +624,7 @@ function recordsInRange(from, to, { member = '', includeRunning = true, team = f
 function liveOf(memberId) {
   if (isMe(memberId)) return { memberId, timer: store.timer.running && timerSid() === spMember(memberId) ? store.timer : null, at: now(), closed: store.settings.closedDay === todayKey() };
   let best = null;
-  for (const l of store.live.values()) if (l.memberId === memberId && (!best || l.at > best.at)) best = l;
+  for (const l of livesOf(memberId)) if (!best || l.at > best.at) best = l;
   return best;
 }
 

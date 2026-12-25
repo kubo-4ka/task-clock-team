@@ -198,12 +198,14 @@ async function timerMenuAct(act) {
   else if (act === 'note') { const r = await promptDialog({ title: 'メモ', fields: [{ name: 'note', value: store.timer.note, placeholder: '例: 〇〇さんから電話' }] }); if (r) { store.timer.note = r.note; saveTimer(); renderTimerBar(); } }
   else if (act === 'adjust') {
     const r = await promptDialog({ title: '開始時刻を修正', text: 'ボタンを押し忘れた場合に、実際の開始時刻へ戻せます。', fields: [{ name: 'date', type: 'date', value: dateKey(store.timer.startedAt) }, { name: 'time', type: 'time', value: toTimeInput(store.timer.startedAt) }] });
-    const s = r && new Date(`${r.date}T${r.time}`).getTime();
-    if (s && s < now()) { store.timer.startedAt = s; saveTimer(); store.onTimerChange?.(); commit(); }
+    let s = r && new Date(`${r.date}T${r.time}`).getTime();
+    if (s && s < now()) {
+      while (store.recs.has(stopId(store.dev, s))) s++; // 前に代わりに止められた計測と、同じ開始時刻にしない
+      store.timer.startedAt = s; saveTimer(); store.onTimerChange?.(); commit(); }
   } else if (act === 'cancel' && confirm('この計測を記録せずに破棄しますか？')) { stopTimer({ discard: true }); commit(); toast('計測を取り消しました'); }
 }
 /* 同じ人の別のPC（自席と自宅など）で計測中のもの。閉じたPCで止め忘れた計測も、開いた時に記録されるので知らせる */
-const otherPcTimer = () => [...store.live.values()].find(l => l.dev !== store.dev && isMe(l.memberId) && l.timer && now() - l.timer.startedAt < DAY_MS);
+const otherPcTimer = () => [...store.live.values()].find(l => l.dev !== store.dev && isMe(l.memberId) && l.timer && !isStopped(l) && now() - l.timer.startedAt < DAY_MS);
 function renderTimerBar() {
   const tm = store.timer, bar = $('#timerBar'), running = tm.running;
   const isInt = running && (tm.resume || (tm.tags.includes(INTERRUPT_TAG) && !tm.taskId));
@@ -285,7 +287,7 @@ ACTIONS.goto = el => { if (el.dataset.state) ui.taskState = el.dataset.state; if
 function alertRow(a, { who = false } = {}) {
   const t = a.taskId ? getTask(a.taskId) : null;
   const sub = [ui.own && isMulti() && a.sp !== undefined && teamName(a.sp), a.label, t && projectTitle(t.projectId), who && t && assigneeLabel(t)].filter(Boolean).join(' ・ ');
-  const open = a.timer ? '<button class="btn ghost small" data-act="stop">停止</button>' : a.taskId ? `<button class="btn ghost small" data-act="edit-task" data-id="${esc(a.taskId)}">開く</button>`
+  const open = a.timer ? '<button class="btn ghost small" data-act="stop">停止</button>' : a.running && canProxyFor(a.memberId) ? `<button class="btn ghost small" data-act="stop-for" data-id="${esc(a.memberId)}">停止</button>` : a.taskId ? `<button class="btn ghost small" data-act="edit-task" data-id="${esc(a.taskId)}">開く</button>`
     : a.projectId ? `<button class="btn ghost small" data-act="edit-project" data-id="${esc(a.projectId)}">開く</button>` : a.unit && a.cat === 'plan' ? `<button class="btn ghost small" data-act="noest" data-id="${esc(a.memberId)}">一覧</button>` : a.unit ? `<button class="btn ghost small" data-act="unit-tasks" data-id="${esc(a.memberId || a.groupId)}">タスク</button>` : '';
   return `<div class="alert-row ${a.sev}"><span class="alert-mark" title="${CATS[a.cat].label}">${CATS[a.cat].icon}</span>
     <div><div class="small muted">${esc(sub)}</div><div class="alert-title">${esc(a.title)}</div><div class="small muted">${esc(a.detail)}</div></div>
@@ -302,6 +304,9 @@ function noticesIn(since) {
   }
   for (const d of listEnt('decision')) if (d.by !== me() && d.at > since && (d.memberId === me() || (d.groupId && myGroups().includes(d.groupId)) || d.actions.some(a => isMine(getTask(a.taskId) || {})))) {
     const k = 'd:' + d.id; if (!s.seen[k]) out.push({ k, at: d.at, taskId: d.taskId, text: `⚡ ${memberName(d.by)} が割り込みの調整：${decisionText(d)}` });
+  }
+  for (const r of store.recs.values()) if ((r.source === 'stop-outside' || (r.source === 'stopped' && !r.del)) && r.memberId === me() && r.proxyBy && r.updatedAt > since) {
+    const k = 'st:' + r.id; if (!s.seen[k]) out.push({ k, at: r.updatedAt, taskId: r.taskId, text: `⏹ ${memberName(r.proxyBy) || '誰か'} が、止め忘れの計測を代わりに停止：${fmtDay(r.startedAt)} ${fmtTime(r.startedAt)}–${fmtTime(r.endedAt)}${r.taskId ? `「${taskTitle(getTask(r.taskId))}」` : ''}　時刻が違えば「記録」で直してください` });
   }
   return out;
 }

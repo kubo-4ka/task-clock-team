@@ -15,6 +15,34 @@ function renderTeamIn() {
   ({ overview: renderOverview, standup: renderStandup, load: renderLoad, issues: renderIssues, members: renderMembers, conflicts: renderConflicts, history: renderHistory })[ui.teamTab]();
 }
 
+/* ================= 計測を代わりに止める ================= */
+const stopForBtn = id => canProxyFor(id) ? `<button class="mini-btn" data-act="stop-for" data-id="${esc(id)}" title="止め忘れた計測を、代わりに止めて記録する">停止</button>` : '';
+ACTIONS['stop-for'] = async (el, id) => {
+  if (!canProxyFor(id)) return;
+  const y = syncOf(spMember(id)), name = memberName(id);
+  if (y.S.dir) await withBusy('最新の状況を確認しています…', () => y.run()); // 本人がもう止めているかもしれない
+  const l = runningLive(id), gone = () => { toast(`${name}さんの計測は、すでに止まっています`); renderAll(); };
+  if (!l) return gone();
+  /* 終わりの時刻の初期値：PCが閉じていれば最後に届いた更新、今日始めたものなら今。前の日からでPCも動いていれば分からないので空けておく */
+  const s = l.timer.startedAt, silent = now() - l.at > 15 * MIN_MS && l.at > s, sameDay = bizDayKey(s) === todayKey(), end = silent ? l.at : sameDay ? now() : 0;
+  const v = { date: dateKey(end || s), time: end ? toTimeInput(end) : '' }; let err = '', e = 0;
+  for (;;) {
+    const r = await promptDialog({ title: `${name}さんの計測を代わりに止める`, ok: 'この時刻で止める',
+      text: `${err ? `⚠ ${err}\n\n` : ''}「${l.timer.label || '作業'}」を ${fmtDay(s)} ${fmtTime(s)} から ${fmtMin((now() - s) / MIN_MS)} 計測中です。\n実際に終わった時刻を入れてください${silent ? '（最後に更新が届いた時刻を入れてあります）' : ''}。\n\nここまでを${name}さんの実績として記録します（あとから直せます）。本人の画面の計測は、本人のPCが次に同期した時に止まります。`,
+      fields: [{ name: 'date', label: '終わった日', type: 'date', value: v.date }, { name: 'time', label: '終わった時刻', type: 'time', value: v.time }] });
+    if (!r) return;
+    v.date = r.date; v.time = r.time; e = new Date(`${r.date}T${r.time}`).getTime();
+    if (e < s && toTimeInput(s) === r.time && dateKey(s) === r.date) e = s; // 秒の端数
+    err = !Number.isFinite(e) ? '終わった日と時刻を入れてください' : e <= s ? `開始（${fmtDay(s)} ${fmtTime(s)}）より後の時刻にしてください` : e > now() ? '今より前の時刻にしてください' : e - s > DAY_MS ? '24時間を超えています。実際に終わった時刻を入れてください' : '';
+    if (!err) break;
+  }
+  const cur = livesOf(id).find(x => x.dev === l.dev); if (cur?.timer?.startedAt !== s) return gone(); // 入力している間に本人が止めた
+  const rec = stopFor(cur, e); if (!rec) return;
+  commit();
+  if (rec.del) toast(`${name}さんの計測を止めました。チーム外タスクなので、時間は本人のPCが記録します`);
+  else toast(`${name}さんの計測を止め、${fmtTime(s)}–${fmtTime(e)}（${fmtDur(rec.durationSec)}）を記録しました`, { label: '記録を直す', fn: () => openRecordDialog(rec.id) });
+};
+
 /* ================= 朝会 =================
  * 日次の定例用：人（他社のBPは会社）ごとに「前の勤務日にやったこと」「今日やること」「詰まり」を並べる。
  * ☆（今日やる）は各自のPCごとなので、今日やることは 今日の予定・期限が近いもの・前日の続き から出す */
@@ -58,12 +86,13 @@ function renderStandup() {
     /* 今日のチーム外の予定（兼務先の会議など）。中身を見せてよい人以外には時刻だけ */
     const outToday = openTasks().filter(t => t.outside && t.state === 'calendar' && dueKey(t) === today && (ids.has(t.assigneeId) || (!t.assigneeId && t.groupId && [...ids].some(id => inGroup(id, t.groupId)))));
     const m = u.type === 'member' ? getMember(u.id) : null, pct = m ? teamPctOf(m) : 100;
-    const lv = m ? (m.id === me() ? (store.timer.running ? { label: timerName(), startedAt: store.timer.startedAt } : null) : [...store.live.values()].find(l => l.memberId === m.id && l.timer)?.timer) : null;
+    const isOff = m?.daysOff.includes(today);
+    const lv = m ? (m.id === me() ? (store.timer.running ? { label: timerName(), startedAt: store.timer.startedAt } : null) : runningLive(m.id)?.timer) : null;
     const held = openTasks().filter(t => (u.type === 'member' ? t.assigneeId === u.id : t.groupId === u.id || ids.has(t.assigneeId)) && !t.outside && t.state !== 'calendar' && !t.groupOk);
     const heldMin = held.reduce((a, t) => a + remainMin(t), 0);
-    const isOff = m?.daysOff.includes(today), share = teamSec + outSec ? Math.round(teamSec * 100 / (teamSec + outSec)) : 0;
+    const share = teamSec + outSec ? Math.round(teamSec * 100 / (teamSec + outSec)) : 0;
     return `<article class="panel standup-card ${isOff ? 'archived' : ''}"><div class="panel-head"><h3>${esc(u.name)}</h3><span class="muted small">${esc(u.sub || '')}</span></div>
-      <div class="task-meta">${isOff ? '<span class="chip danger">本日休暇</span>' : ''}${held.length ? `<span class="chip" title="担当している未完了のタスク（予定・定例を除く）">持ちタスク ${held.length}件${heldMin ? `・残り ${fmtMin(heldMin)}` : ''}</span>` : '<span class="chip warn" title="予定・定例以外に担当している未完了のタスクがありません">持ちタスクなし</span>'}${pct < 100 ? `<span class="chip outside" title="チームに関わる割合">兼務 チーム${pct}%</span>` : ''}${u.load ? `<span class="chip ${u.load.status === 'over' || u.load.status === 'short' ? 'danger' : u.load.status === 'under' ? 'warn' : ''}">負荷 ${u.load.pct}%</span>` : ''}${lv ? `<span class="chip ok"><span class="live-dot"></span>計測中：${esc(lv.label || '作業中')}</span>` : ''}</div>
+      <div class="task-meta">${isOff ? '<span class="chip danger">本日休暇</span>' : ''}${held.length ? `<span class="chip" title="担当している未完了のタスク（予定・定例を除く）">持ちタスク ${held.length}件${heldMin ? `・残り ${fmtMin(heldMin)}` : ''}</span>` : '<span class="chip warn" title="予定・定例以外に担当している未完了のタスクがありません">持ちタスクなし</span>'}${pct < 100 ? `<span class="chip outside" title="チームに関わる割合">兼務 チーム${pct}%</span>` : ''}${u.load ? `<span class="chip ${u.load.status === 'over' || u.load.status === 'short' ? 'danger' : u.load.status === 'under' ? 'warn' : ''}">負荷 ${u.load.pct}%</span>` : ''}${lv ? `<span class="chip ok"><span class="live-dot"></span>計測中：${esc(lv.label || '作業中')}</span>${m && (isOff || isLongRun(lv)) ? stopForBtn(m.id) : ''}` : ''}</div>
       <h4>前回（${fmtDay(pk)}）<span class="muted small">${teamSec ? `チーム ${fmtDur(teamSec)}` : '記録なし'}${outSec ? `／チーム外 ${fmtDur(outSec)}（チーム ${share}%）` : ''}</span></h4>
       ${doneY.length ? fold(u, 'done', `✓ 完了（${doneY.length}件）`, taskRows(doneY)) : ''}
       ${sorted.length ? fold(u, 'time', `時間（${by.size}件・${fmtDur(teamSec)}）`, byProject(timeRows)) : ''}
@@ -99,12 +128,12 @@ function renderOverview() {
     return stat(`${CATS[cat].icon} ${CATS[cat].label}`, `${cr + w}件`, cr ? `緊急 ${cr}・注意 ${w}` : w ? `注意 ${w}` : 'なし', cr ? 'danger' : w ? 'warn' : 'good', `data-act="goto" data-view="team" data-team="issues" data-cat="${cat}"`);
   };
   const rows = units.map(u => {
-    const al = alertsOfUnit(u, alerts), v = verdict(al), l = u.load, lv = u.type === 'member' ? liveOf(u.id) : null;
+    const al = alertsOfUnit(u, alerts), v = verdict(al), l = u.load, lv = u.type === 'member' ? (!isMe(u.id) && runningLive(u.id)) || liveOf(u.id) : null;
     const cnt = cat => al.filter(a => a.cat === cat && a.sev !== 'info').length;
     const next = tasksOfUnit(u).filter(t => t.due && t.state !== 'later').sort(taskSort)[0];
     const running = u.type === 'group' ? members().filter(m => m.groups.includes(u.id) && liveOf(m.id)?.timer).length : 0;
     const nowTxt = u.type === 'group' ? (running ? `<span class="live-dot"></span>${running}名が作業中` : '<span class="muted">—</span>')
-      : lv?.timer ? `<span class="live-dot"></span>${esc(lv.timer.label || (u.id === me() ? timerName() : taskTitle(getTask(lv.timer.taskId))) || '作業中')} <span class="muted small">${fmtMin((now() - lv.timer.startedAt) / MIN_MS)}</span>`
+      : lv?.timer ? `<span class="live-dot"></span>${esc(lv.timer.label || (u.id === me() ? timerName() : taskTitle(getTask(lv.timer.taskId))) || '作業中')} <span class="muted small">${fmtMin((now() - lv.timer.startedAt) / MIN_MS)}</span> ${stopForBtn(u.id)}`
         : `<span class="muted">${lv ? (lv.closed ? '終業' : `計測なし${u.id === me() ? '' : '・' + agoText(lv.at)}`) : '未接続'}</span>`;
     return { rank: { red: 0, yellow: 1, green: 2 }[v.level], pct: l?.pct || 0, html: `<tr><td>${signal(v)}</td><td><button class="link" data-act="unit-tasks" data-id="${esc(u.id)}">${esc(u.name)}</button><div class="muted small">${esc(u.sub)}</div></td><td class="cell-now">${nowTxt}</td><td>${l ? gauge(l) : ''}${l?.short ? `<div class="small danger-text">${fmtDay(l.short.due)}までに ${fmtMin(l.short.min)} 不足</div>` : l?.status === 'under' ? '<div class="small accent-text">余裕あり</div>' : ''}</td>
       <td class="num ${cnt('delay') ? 'danger-text' : 'muted'}">${cnt('delay') || '—'}</td><td class="num ${cnt('block') ? 'danger-text' : 'muted'}">${cnt('block') || '—'}</td><td>${next ? `<span class="${isOverdue(next) ? 'danger-text' : ''}">${esc(fmtDue(next.due))}</span> <span class="muted small clip">${esc(next.title)}</span>` : '<span class="muted">—</span>'}</td></tr>` };
@@ -306,7 +335,7 @@ function renderHistory() {
     for (const d of t.dueLog) if (d.at > from) ev.push({ at: d.at, by: d.by, icon: '📅', text: `「${taskTitle(t)}」の期日 ${fmtDue(d.from)} → ${d.to ? fmtDue(d.to) : 'なし'}${d.reason ? `（${d.reason}）` : ''}` });
     if (t.issue?.at > from) ev.push({ at: t.issue.at, by: t.issue.by, icon: '⛔', text: outsideHidden(t) ? `「${OUTSIDE_LABEL}」${t.issue.kind}` : `「${t.title}」${t.issue.kind}：${t.issue.text}` });
   }
-  for (const r of store.recs.values()) if (spOf(r) === scope() && r.proxyBy && r.updatedAt > from) ev.push({ at: r.updatedAt, by: r.proxyBy, icon: '✍', text: `${personLabel(r.memberId)}さんの実績を代理で${r.del ? '削除' : '入力・修正'}（${fmtDay(r.startedAt)} ${fmtTime(r.startedAt)}–${fmtTime(r.endedAt)}）` });
+  for (const r of store.recs.values()) if (spOf(r) === scope() && r.proxyBy && r.updatedAt > from) ev.push({ at: r.updatedAt, by: r.proxyBy, icon: '✍', text: `${personLabel(r.memberId)}さんの${r.source === 'stop-outside' || (r.source === 'stopped' && !r.del) ? '計測を代わりに停止' : `実績を代理で${r.del ? '削除' : '入力・修正'}`}（${fmtDay(r.startedAt)} ${fmtTime(r.startedAt)}–${fmtTime(r.endedAt)}）` });
   ev.sort((a, b) => b.at - a.at);
   const ds = listEnt('decision').filter(d => d.at > addDays(now(), -28));
   const intSec = recordsInRange(addDays(now(), -28), now(), { team: true }).filter(r => r.tags.includes(INTERRUPT_TAG) || store.ents.task.get(r.taskId)?.interrupt).reduce((a, r) => a + r.durationSec, 0);

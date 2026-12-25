@@ -217,3 +217,38 @@ test('想定時間なし：予定・Later・チーム外・想定日数のある
   add(d, { title: '定例', state: 'calendar', due: '2026-12-15T10:00' }); add(d, { title: 'e', state: 'later' }); add(d, { title: 'f', outside: true }); d.run('commit()');
   assert.deepEqual(d.j('noEstTasks().map(t=>t.title).sort()'), ['a', 'b']); assert.equal(d.run("memberLoad('m').noEst"), 2);
 });
+/* 計測を代わりに止める：ds[0]＝サブリーダー、ds[1]＝止め忘れた本人（t1 を計測中のまま休み） */
+async function stuck() {
+  const t = await withTask(3), [a, b] = t.ds; a.run(`patchEnt('member','m0',{role:'subleader'}); commit()`);
+  tick(); b.run(`startTimer({taskId:'t1',note:'途中'}); commit()`); await t.all(); tick(26 * 60); return { ...t, s: b.run('store.timer.startedAt') };
+}
+const recsOf1 = d => d.j(`recsOfMember('m1').map(r=>[r.taskId,r.durationSec/60,r.proxyBy,r.note])`);
+test('代わりに停止：本人のPCが閉じていても表示が止まって記録され、本人のPCは次の同期で二重に記録せず止まる', async () => {
+  const { ds: [a, b, c], all, s } = await stuck();
+  assert.equal(a.run(`runningLive('m1').timer.taskId`), 't1'); assert.ok(a.run(`teamAlerts().some(x=>x.label==='計測の止め忘れ？'&&x.running&&x.memberId==='m1')`));
+  assert.equal(c.run(`stopFor(runningLive('m1'),${s + 36e5})`), null); // メンバーは止められない
+  a.run(`stopFor(runningLive('m1'),${s + 36e5}); commit()`); await a.sync(); await c.sync();
+  for (const d of [a, c]) { assert.equal(d.run(`runningLive('m1')`), null); assert.equal(d.run(`liveOf('m1').timer`), null); assert.deepEqual(recsOf1(d), [['t1', 60, 'm0', '']]); }
+  assert.equal(b.run('store.timer.running'), true);
+  await all(); assert.equal(b.run('store.timer.running'), false);
+  for (const d of [a, b, c]) assert.deepEqual(recsOf1(d), [['t1', 60, 'm0', '途中']]);
+  tick(); b.run(`startTimer({taskId:'t1'}); commit()`); await all(); assert.equal(b.run('store.timer.running'), true); assert.ok(a.run(`!!runningLive('m1')`)); // 次の計測には効かない
+});
+test('代わりに停止：届く前に本人も止めていたら、本人の記録だけが残る', async () => {
+  const { ds: [a, b, c], all, s } = await stuck();
+  a.run(`stopFor(runningLive('m1'),${s + 36e5}); commit()`); await a.sync();
+  b.run(`stopTimer({endAt:${s + 72e5}}); commit()`); await all();
+  for (const d of [a, b, c]) { assert.deepEqual(recsOf1(d), [['t1', 120, '', '途中']]); assert.equal(d.run(`runningLive('m1')`), null); }
+});
+test('代わりに停止：止めた後に記録を消しても、止まったまま', async () => {
+  const { ds: [a, b], all, s } = await stuck();
+  a.run(`deleteRecord(stopFor(runningLive('m1'),${s + 36e5}).id); commit()`); await all();
+  assert.equal(b.run('store.timer.running'), false); assert.equal(a.run(`runningLive('m1')`), null); assert.deepEqual(recsOf1(b), []);
+});
+test('代わりに停止：チーム外は中身を出さず、時間は本人のPCが記録する', async () => {
+  const { ds: [a, b], all } = await stuck();
+  b.run(`stopTimer({discard:true}); createEnt('task',{title:'秘密',assigneeId:'m1',createdBy:'m1',outside:true},'o1'); commit()`); tick();
+  b.run(`startTimer({taskId:'o1'}); commit()`); await all(); const s = b.run('store.timer.startedAt'); tick(300);
+  a.run(`stopFor(runningLive('m1'),${s + 18e5}); commit()`); assert.deepEqual(recsOf1(a), []); await all();
+  assert.equal(b.run('store.timer.running'), false); assert.deepEqual(recsOf1(b), [['o1', 30, '', '']]);
+});

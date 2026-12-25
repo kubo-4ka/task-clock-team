@@ -105,6 +105,7 @@ function createSync(opt) {
     for (const d of SUBDIRS) { const c = await pullDir(d, deep); if (d === 'live') live = c; else n += c; }
     if (deep) S.deepAt = now();
     const wasFirst = S.first; S.first = false;
+    const stopped = (n || wasFirst) && meHere() && applyRemoteStops(); if (stopped && !n) commit({ local: false });
     if (n) { within(sid, fixMemberNumbers) && (S.dirty.state = true); commit({ local: false }); opt.onPulled?.(n, wasFirst, sid); } else if (live) opt.onLive?.();
     S.step = 'write'; await push();
     S.status = 'ok'; S.error = ''; S.lastAt = now(); S.lastPullCount = n;

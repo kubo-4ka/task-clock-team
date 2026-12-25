@@ -218,7 +218,8 @@ function teamAlerts() {
       if (u.id === me()) continue;
       const lv = liveOf(u.id);
       if (lv && isWorkday(today) && now() - lv.at > c.silentHours * HOUR_MS && workdaysBetween(dateKey(lv.at), today) >= 2) add('data', 'info', '更新が届いていない', `最終 ${new Date(lv.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`);
-      if (lv?.timer && now() - lv.timer.startedAt > store.settings.longTimerHours * HOUR_MS) add('data', 'warning', '計測の止め忘れ？', `${fmtMin((now() - lv.timer.startedAt) / MIN_MS)} 計測中のまま`);
+      const run = runningLive(u.id), offNow = !!getMember(u.id)?.daysOff.includes(today);
+      if (run && (offNow || isLongRun(run.timer))) { add('data', 'warning', '計測の止め忘れ？', `${fmtMin((now() - run.timer.startedAt) / MIN_MS)} 計測中のまま${offNow ? '（本日休暇）' : ''}`); out[out.length - 1].running = true; }
     }
     if (store.timer.running && timerSid() === scope() && timerElapsedSec() > store.settings.longTimerHours * 3600) out.push({ id: 'data:timer', cat: 'data', sev: 'critical', label: '計測しっぱなし？', title: timerName(), detail: `${fmtDur(timerElapsedSec())} 計測中です`, memberId: me(), timer: true });
     for (const p of projects()) {
@@ -232,6 +233,7 @@ function teamAlerts() {
     return out.sort((a, b) => SEV_RANK[a.sev] - SEV_RANK[b.sev] || Object.keys(CATS).indexOf(a.cat) - Object.keys(CATS).indexOf(b.cat) || a.title.localeCompare(b.title, 'ja'));
   });
 }
+const isLongRun = tm => now() - tm.startedAt > store.settings.longTimerHours * HOUR_MS;
 function timerName() { const t = getTask(store.timer.taskId); return t ? t.title : store.timer.levels.filter(Boolean).join(' › '); }
 /* 共有フォルダに書く「今なにをしているか」。チーム外の作業は名前を伏せる */
 function sharedTimerName() { const t = getTask(store.timer.taskId); return t?.outside ? OUTSIDE_LABEL : timerName(); }
