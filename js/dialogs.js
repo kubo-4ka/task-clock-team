@@ -66,7 +66,7 @@ function openTaskDialog(id = null, defaults = {}, sid = null) {
   inDlg('taskForm', t ? spOf(t) : sid ?? scope(), () => openTaskDialogIn(id, defaults));
 }
 function openTaskDialogIn(id, defaults) {
-  dlg.taskId = id; renderDatalists();
+  dlg.taskId = id; dlg.kindBefore = ''; dlg.kindPicked = false; renderDatalists();
   const t = id ? getTask(id) : normEnt('task', { state: 'next', assigneeId: me(), kind: cfg().kinds[0], ...defaults });
   if (!t) return;
   if (id && !canEditTask(t) && (canWriteTo(dlg.sp) || outsideHidden(t))) { toast(outsideHidden(t) ? 'チーム外タスクの中身は、登録した本人だけが見られます' : 'チーム外タスクは、登録した本人だけが編集できます'); return; }
@@ -138,6 +138,13 @@ ACTIONS['split-task'] = async (el, id) => {
     label: '元に戻す', fn: () => { s.ids.forEach(x => removeEnt('task', x)); updateTask(id, s.before); commit(); }
   }, 12000);
 };
+/* 案件を入れたら、大分類を「その他」から「案件」へ仮に動かす（案件を消せば戻す）。大分類を自分で選んだ後と「その他」以外は動かさない */
+function followProjectKind() {
+  const f = $('#taskForm').elements, has = !!f.project.value.trim();
+  if (dlg.kindPicked) return;
+  if (has && f.kind.value === 'その他' && [...f.kind.options].some(o => o.value === '案件')) { dlg.kindBefore = f.kind.value; f.kind.value = '案件'; }
+  else if (!has && dlg.kindBefore) { f.kind.value = dlg.kindBefore; dlg.kindBefore = ''; }
+}
 /* 想定時間の目安と、担当者の負荷の見え方を入力中に知らせる */
 function updateTaskHints() {
   const f = $('#taskForm').elements, q = getRows('quants').find(x => x.unit && x.plan);
@@ -509,6 +516,10 @@ function bindDialogs() {
     if (del) { del.closest('.edit-row').remove(); updateTaskHints(); }
     if (open) { const v = $('[data-f="value"]', open.closest('.edit-row')).value.trim(); if (/^https?:\/\//i.test(v)) window.open(v, '_blank', 'noopener'); else if (v) copyText(v); }
     if (est) { $('#taskForm').elements.estimate.value = estText(+est.dataset.est); }
+  });
+  $('#taskForm').addEventListener('input', e => {
+    const f = $('#taskForm').elements;
+    if (e.target === f.kind) dlg.kindPicked = true; else if (e.target === f.project) followProjectKind();
   });
   $('#taskForm').addEventListener('change', e => {
     const f = $('#taskForm').elements; if (e.target === f.team) { changeTaskTeam(spFrom(f.team.value)); return; } // 繰り返しは日付が無いと保存できないので、空なら今日を入れる

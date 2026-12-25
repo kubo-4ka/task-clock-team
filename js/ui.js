@@ -232,7 +232,7 @@ function renderTimerBar() {
 function updateElapsed() {
   if (!store.timer.running) return;
   const s = fmtClock(timerElapsedSec());
-  $('#timerElapsed').textContent = s; document.title = `${s} ${$('#timerPath').textContent} - Task Clock Team`;
+  $('#timerElapsed').innerHTML = clockHtml(s); document.title = `${s} ${$('#timerPath').textContent} - Task Clock Team`;
 }
 
 /* ================= タスクカード ================= */

@@ -74,6 +74,15 @@ table.grid tfoot th { color: var(--text); border-top: 1px solid var(--line); }
 .heat.off { color: var(--muted); background: var(--bg-2); }
 .heat-table td.heat { border: 2px solid var(--panel); border-radius: 6px; }
 .hist-row { display: grid; grid-template-columns: 42px 24px 1fr; gap: 6px; padding: 4px 0; }
+/* 履歴の「削除したもの」：日時・種類・名前・元に戻す */
+.trash { margin-bottom: 12px; }
+.trash > summary { display: flex; align-items: baseline; gap: 4px 8px; flex-wrap: wrap; list-style: none; margin: 0; }
+.trash > summary::-webkit-details-marker { display: none; }
+.trash > summary::before { content: '▸'; } .trash[open] > summary::before { content: '▾'; }
+.trash-row { display: grid; grid-template-columns: 116px 64px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 5px 0; border-top: 1px solid var(--line); }
+.trash > summary + .trash-row { margin-top: 8px; }
+.trash-row .chip { justify-self: start; } .trash-name { overflow-wrap: anywhere; }
+@media (max-width: 520px) { .trash-row { grid-template-columns: auto 1fr auto; } .trash-name { grid-column: 1 / 3; grid-row: 2; } .trash-row .mini-btn { grid-column: 3; grid-row: 1 / 3; } }
 .group-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
 .member-card { cursor: pointer; } .member-card.archived { opacity: .5; } .member-card:hover { box-shadow: var(--shadow); }
 

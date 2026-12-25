@@ -151,6 +151,10 @@ textarea { width: 100%; resize: vertical; }
 .timer-path { grid-area: path; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .timer-sub { grid-area: sub; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .timer-elapsed { grid-area: el; font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; letter-spacing: .5px; }
+/* 太字の数字は幅がそろわないフォントがある（Yu Gothic UI など）ので、1文字ずつ同じ幅の枠に入れて毎秒の揺れを防ぐ */
+.timer-elapsed { white-space: nowrap; }
+.timer-elapsed i { display: inline-block; width: .64em; text-align: center; font-style: normal; letter-spacing: 0; }
+.timer-elapsed i.sep { width: .34em; }
 .timer-actions { grid-area: act; display: flex; gap: 5px; }
 .timer-actions .btn { min-height: 32px; padding: 4px 10px; }
 .timer-bar.idle .timer-path { font-weight: 500; color: var(--muted); }

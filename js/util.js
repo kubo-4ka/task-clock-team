@@ -139,6 +139,7 @@ function fmtDur(sec, unit = 'hm') {
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
   return `${h}:${pad(m)}`;
 }
+const clockHtml = s => [...s].map(c => `<i${/\d/.test(c) ? '' : ' class="sep"'}>${c}</i>`).join('');
 function fmtClock(sec) {
   sec = Math.max(0, Math.floor(sec));
   return `${pad(Math.floor(sec / 3600))}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}`;
